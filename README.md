@@ -24,7 +24,7 @@ conda-forge). Build and install it locally:
 ```bash
 conda install -c conda-forge conda-build
 conda build -c conda-forge recipe
-conda create -n artemis -c local -c conda-forge artemis-genome
+conda create -n artemis -c local -c conda-forge -c bioconda artemis-genome blast
 conda activate artemis
 artemis genome.embl
 ```
@@ -36,6 +36,8 @@ conda env create -f environment.yml
 conda activate artemis-genome
 ```
 
+BLAST+ is optional and comes from bioconda: `conda install -c bioconda blast`.
+
 The `conda` GitHub Actions workflow builds the package on Linux, macOS and
 Windows and uploads the `.conda` file as a build artifact. Publishing on
 bioconda/conda-forge needs a public repository and a tagged release; the
@@ -46,6 +48,7 @@ recipe header explains the one-line source change for that.
 ```bash
 artemis genome.embl                    # like the original `art genome.embl`
 artemis genome.fasta predictions.gff3  # sequence plus extra feature entries
+artemis genome.fasta reads.bam calls.vcf.gz   # with read and variant tracks
 ```
 
 The window follows the classic Artemis layout:
@@ -66,6 +69,22 @@ The window follows the classic Artemis layout:
 * **Create**: new feature from a dragged base range, mark open reading frames.
 * **Edit**: delete or reverse-complement features, insert bases (features
   downstream shift, as in Artemis).
+* **Read and variant tracks** (File ▸ Add BAM / VCF track, or list `.bam` /
+  `.vcf.gz` files after the sequence on the command line): a coverage plot
+  plus stacked reads (forward blue, reverse red, MAPQ 0 grey; mismatches
+  against the reference coloured by base; insertions purple; spliced/deleted
+  gaps as lines), and VCF variants coloured by base or type with one row
+  per sample (het light, hom-alt dark). Tracks follow the base view; hover
+  for read or variant details, double-click to select. Both readers are pure
+  Python (BAM needs its `.bai` index for fast access; CRAM and BCF are not
+  supported yet). ([screenshot](docs/tracks.png))
+* **BLAST** (Run ▸ BLAST, Ctrl+B): blastn/blastx/tblastx/blastp on selected
+  features or bases against a local database or NCBI's servers
+  (`-remote`), or search this genome with a pasted query (blastn, tblastn,
+  tblastx). Hits become features in a new "BLAST" entry, mapped back onto
+  the genome through exon joins, and are listed in a results table. You can
+  also load existing tabular results (`-outfmt 6` / `-m 8`). Needs BLAST+ on
+  `PATH` (`conda install -c bioconda blast`) or `BLAST_PATH` set.
 * **Genetic code** menu with the NCBI tables Artemis ships (1-6, 9-16, 21-25).
 * Save as EMBL, GenBank, GFF3 or FASTA; export selected bases or proteins.
 
@@ -110,15 +129,35 @@ artemis translate genome.gbk -o proteins.fa    # CDS protein FASTA
 artemis orfs      genome.fa -m 300 -o orfs.gff3
 artemis gc        genome.fa -w 1000 --kind gc_skew
 artemis stops     genome.fa
+artemis coverage  reads.bam chr1:10000-20000 -b 100   # mean depth per bin
+artemis blast     genome.embl proteins.fa -p tblastn -o hits.gff3
+```
+
+BAM, VCF and BLAST are also available from Python:
+
+```python
+from artemis_genome.bam import BamFile
+from artemis_genome.vcf import VcfFile
+from artemis_genome.blast import run_blast, hits_to_features
+
+with BamFile("reads.bam") as bam:
+    for read in bam.fetch("chr1", 10_000, 10_500):
+        print(read.name, read.start, read.cigar_string)
+    depth = bam.coverage("chr1", 1, 50_000, bins=100)
+
+snps = [v for v in VcfFile("calls.vcf.gz").fetch("chr1", 1, 50_000) if v.kind == "snp"]
+
+hits = run_blast("tblastn", open("query.fa").read(), subject_fasta=f">chr1\n{entry.sequence}\n")
+entry_features = hits_to_features(hits, side="subject")
 ```
 
 ## Status
 
-Milestone 1 covers the core of Artemis: file formats, the feature model and
-the main browsing/annotation window. Not yet ported: ACT (comparison view),
-BAM/CRAM and VCF tracks (BamView), DNAPlotter, Chado database access, running
-external programs (BLAST etc.), undo, and indexed FASTA/GFF for very large
-genomes.
+Version 0.2 covers the core of Artemis (file formats, feature model, the
+browsing/annotation window), BamView-style read and VCF tracks, and running
+BLAST. Not yet ported: ACT (comparison view), CRAM and BCF, DNAPlotter, Chado
+database access, other external programs, undo, and indexed FASTA/GFF for
+very large genomes.
 
 ## Tests
 

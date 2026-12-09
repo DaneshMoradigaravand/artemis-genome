@@ -9,7 +9,7 @@ import sys
 from . import __version__
 from .io import FORMATS, read, write
 
-COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc"}
+COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc", "blast", "coverage"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,6 +54,18 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("stops", help="list stop codon positions in all six frames as TSV")
     s.add_argument("file")
     s.add_argument("-g", "--genetic-code", type=int)
+
+    s = sub.add_parser("blast", help="search the genome with query sequences (BLAST+ needed); hits as GFF3/EMBL")
+    s.add_argument("genome")
+    s.add_argument("query", help="FASTA file of query sequences")
+    s.add_argument("-p", "--program", default="tblastn", choices=["blastn", "tblastn", "tblastx"])
+    s.add_argument("-e", "--evalue", type=float, default=1e-5)
+    s.add_argument("-o", "--output", default="-", help="output file (format from extension; default GFF3 to stdout)")
+
+    s = sub.add_parser("coverage", help="read depth from a BAM file as TSV")
+    s.add_argument("bam")
+    s.add_argument("region", help="contig or contig:start-end")
+    s.add_argument("-b", "--bins", type=int, default=100)
 
     a = p.parse_args(argv)
     return globals()[f"_cmd_{a.cmd}"](a)
@@ -147,6 +159,46 @@ def _cmd_stops(a) -> int:
         for frame, positions in e.sequence.stop_codons(a.genetic_code or e.translation_table).items():
             for pos in positions:
                 print(f"{e.name}\t{frame}\t{pos}")
+    return 0
+
+
+def _cmd_blast(a) -> int:
+    from pathlib import Path
+
+    from .blast import hits_to_features, run_blast
+    from .entry import Entry
+
+    query = Path(a.query).read_text()
+    out = []
+    for e in read(a.genome):
+        if e.sequence is None:
+            continue
+        hits = run_blast(a.program, query, subject_fasta=f">{e.name}\n{e.sequence}\n", evalue=a.evalue, genetic_code=e.translation_table)
+        hits_entry = Entry(e.name, format="gff3")
+        hits_entry.header["sequence_region"] = (1, e.length)
+        key = "BLASTN_HIT" if a.program == "blastn" else "BLASTCDS"
+        for f in hits_to_features(hits, side="subject", key=key, program=a.program):
+            hits_entry.add(f)
+        out.append(hits_entry)
+    if a.output == "-":
+        write(out, sys.stdout, "gff3")
+    else:
+        write(out, a.output)
+    return 0
+
+
+def _cmd_coverage(a) -> int:
+    from .bam import BamFile
+
+    with BamFile(a.bam) as b:
+        ref, _, rng = a.region.partition(":")
+        length = dict(b.references)[ref]
+        start, end = (int(x.replace(",", "")) for x in rng.split("-")) if rng else (1, length)
+        bins = min(a.bins, end - start + 1)
+        size = (end - start + 1) / bins
+        print("contig\tstart\tend\tmean_depth")
+        for i, v in enumerate(b.coverage(ref, start, end, bins)):
+            print(f"{ref}\t{start + int(i * size)}\t{start + int((i + 1) * size) - 1}\t{v:.2f}")
     return 0
 
 

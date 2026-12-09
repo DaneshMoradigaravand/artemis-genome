@@ -84,3 +84,41 @@ def test_new_feature_and_save(window, tmp_path):
     d.save_entry(d.group.default_entry, str(out))
     e = art.load(out)
     assert any(x.location.to_string() == "100..200" for x in e.features)
+
+
+def test_tracks_paint(window, data):
+    from artemis_genome.gui.tracks import BamTrack, VcfTrack
+
+    assert window.add_track(str(data / "MAL_8h.bam"))
+    assert window.add_track(str(data / "test.vcf.gz"))
+    kinds = [type(t) for t in window.tracks.tracks]
+    assert kinds == [BamTrack, VcfTrack]
+    c = window.detail.canvas
+    for bpp in (1 / 12, 2, 50):
+        c.set_view(1, bpp)
+        for t in window.tracks.tracks:
+            t.grab()
+    bam = window.tracks.tracks[0]
+    assert bam.reference == "MAL1"  # no name match -> first contig
+    window.tracks.remove(bam)
+    assert len(window.tracks.tracks) == 1
+
+
+def test_blast_dialog_prepares_jobs(window, monkeypatch):
+    import shutil
+
+    if shutil.which("blastn") is None:
+        pytest.skip("BLAST+ not installed")
+    from artemis_genome.gui.blast_dialog import BlastDialog, add_hits_entry
+
+    d = window.doc
+    d.select([d.group.default_entry.get("SPBC1215.01")])
+    dlg = BlastDialog(d, window)
+    assert dlg.source == "features"
+    dlg.src_paste.setChecked(True)
+    dlg.paste.setPlainText(d.group.default_entry.get("SPBC1215.01").translate())
+    dlg.program.setCurrentIndex(dlg.program.findData("tblastn"))
+    job, info = dlg.prepare()
+    hits = job.wait()
+    entry = add_hits_entry(d, hits, info)
+    assert entry in d.group.entries and any(f.start >= 1501 and f.end <= 2456 for f in entry.features)

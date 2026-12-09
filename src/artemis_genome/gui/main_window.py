@@ -7,7 +7,8 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QSplitter, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressDialog, QSplitter,
+    QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -20,8 +21,11 @@ from .dialogs import FeatureEditor, Navigator, OrfDialog
 from .document import Document
 from .feature_display import FeatureDisplay
 from .feature_list import FeatureList
+from .blast_dialog import BlastDialog, BlastWorker, HitsDialog, add_hits_entry
 from .plots import PLOTS, PlotWidget
+from .tracks import TrackPanel, is_track_file
 
+TRACK_FILTER = "Reads and variants (*.bam *.vcf *.vcf.gz *.vcf.bgz);;All files (*)"
 OPEN_FILTER = "Sequence and feature files (*.embl *.gbk *.gb *.genbank *.gff *.gff3 *.fa *.fasta *.fna *.seq *.tab *.gz);;All files (*)"
 SAVE_FILTER = "EMBL (*.embl);;GenBank (*.gbk);;GFF3 (*.gff3);;FASTA (*.fasta)"
 
@@ -57,11 +61,14 @@ class MainWindow(QMainWindow):
         tl.setSpacing(2)
         tl.addWidget(self.plot)
         tl.addWidget(self.overview, 1)
+        self.tracks = TrackPanel(d, self.detail.canvas)
         split = QSplitter(Qt.Vertical)
         split.addWidget(top)
         split.addWidget(self.detail)
+        split.addWidget(self.tracks)
         split.addWidget(self.features)
-        split.setSizes([330, 230, 290])
+        split.setSizes([300, 220, 0, 250])
+        self.splitter = split
         self.setCentralWidget(split)
         for disp in (self.overview, self.detail):
             disp.canvas.editRequested.connect(self.edit_feature)
@@ -80,6 +87,8 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&File")
         self._act(m, "&Open…", self.open_dialog, QKeySequence.Open)
         self._act(m, "&Read an entry (add features)…", self.read_entry_dialog, "Ctrl+R")
+        self._act(m, "Add &BAM / VCF track…", self.add_track_dialog, "Ctrl+T")
+        self._act(m, "Read BLAST tabular results…", self.read_blast_dialog)
         m.addSeparator()
         self._act(m, "&Save default entry", self.save, QKeySequence.Save)
         self._act(m, "Save entry &as…", self.save_as, QKeySequence.SaveAs)
@@ -115,6 +124,9 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, t=tid: self.doc and self.doc.set_translation_table(t))
             self._table_group.addAction(a)
             self.table_menu.addAction(a)
+
+        m = mb.addMenu("&Run")
+        self._act(m, "&BLAST…", self.run_blast, "Ctrl+B")
 
         m = mb.addMenu("&Graph")
         g = QActionGroup(self)
@@ -197,6 +209,8 @@ class MainWindow(QMainWindow):
 
     # ---- file actions ---------------------------------------------------------
     def open_path(self, path: str, *extra: str) -> None:
+        tracks = [p for p in extra if is_track_file(p)]
+        extra = tuple(p for p in extra if not is_track_file(p))
         try:
             entry = load(path)
             group = EntryGroup([entry])
@@ -211,10 +225,89 @@ class MainWindow(QMainWindow):
         if entry.sequence is None:
             QMessageBox.warning(self, "No sequence", f"{path} contains features but no sequence. Open a sequence file first, then use File ▸ Read an entry.")
         self.set_group(group)
+        for t in tracks:
+            self.add_track(t)
+
+    def add_track(self, path: str) -> bool:
+        if self.doc is None:
+            return False
+        try:
+            self.tracks.add_file(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(self, "Could not add track", f"{path}\n\n{e}")
+            return False
+        sizes = self.splitter.sizes()
+        if sizes[2] < 150:
+            sizes[2] = max(200, sum(sizes) // 3)
+            self.splitter.setSizes(sizes)
+        return True
+
+    def add_track_dialog(self):
+        if self.doc is None:
+            return self.open_dialog()
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add BAM / VCF track", "", TRACK_FILTER)
+        for p in paths:
+            self.add_track(p)
+
+    def read_blast_dialog(self):
+        from ..blast import BlastError, hits_to_features, parse_tabular
+
+        if self.doc is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Read BLAST tabular results (-outfmt 6 / -m 8)", "", "BLAST tabular (*.blast *.tsv *.m8 *.tab *.txt);;All files (*)")
+        if not path:
+            return
+        try:
+            hits = parse_tabular(path)
+        except (OSError, BlastError, ValueError) as e:
+            QMessageBox.critical(self, "Could not read BLAST results", str(e))
+            return
+        name = self.doc.title
+        side = "subject" if any(h.subject == name for h in hits) and not any(h.query == name for h in hits) else "query"
+        hits = [h for h in hits if max(h.qstart, h.qend) <= self.doc.length] if side == "query" else hits
+        entry = Entry(os.path.basename(path), format="embl")
+        for f in hits_to_features(hits, side=side, program="blast"):
+            entry.add(f)
+        self.doc.group.add(entry)
+        self.doc.featuresChanged.emit()
+        self.statusBar().showMessage(f"Read {len(entry.features):,} BLAST hits as features (genome taken as the {side})")
+
+    def run_blast(self):
+        if self.doc is None or self.doc.sequence is None:
+            return
+        dlg = BlastDialog(self.doc, self)
+        if dlg.exec() != BlastDialog.Accepted:
+            return
+        job, info = dlg.prepared
+        progress = QProgressDialog(f"Running {info['program']}…", "Cancel", 0, 0, self)
+        progress.setWindowTitle("BLAST")
+        progress.setMinimumDuration(0)
+        worker = BlastWorker(job, self)
+        self._blast_worker = worker
+
+        def done(hits):
+            progress.close()
+            entry = add_hits_entry(self.doc, hits, info)
+            self.statusBar().showMessage(f"{info['program']}: {len(hits):,} hits")
+            HitsDialog(self.doc, entry, hits, self).show()
+
+        def failed(msg):
+            progress.close()
+            if not progress.wasCanceled():
+                QMessageBox.critical(self, "BLAST failed", msg)
+
+        worker.done.connect(done)
+        worker.failed.connect(failed)
+        progress.canceled.connect(job.cancel)
+        job.start()
+        worker.start()
 
     def open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open sequence file", "", OPEN_FILTER)
         if path:
+            if is_track_file(path):
+                QMessageBox.information(self, "Open", "Open the genome sequence first, then add BAM/VCF files with File ▸ Add BAM / VCF track.")
+                return
             self.open_path(path)
 
     def read_entry_dialog(self):

@@ -2,12 +2,16 @@
 #     conda env create -f environment.yml
 #     conda activate artemis-genome
 #     artemis tests/data/c1215.embl
+# BLAST+ comes from bioconda (Linux and macOS); on Windows drop the `blast`
+# line and install BLAST+ from NCBI if you need it.
 name: artemis-genome
 channels:
   - conda-forge
+  - bioconda
 dependencies:
   - python >=3.10
   - pyside6 >=6.5
+  - blast >=2.12
   - pip
   - hatchling >=1.24
   - pytest >=7

@@ -13,7 +13,7 @@
 # (the repository must be public for the build farms to download it).
 
 {% set name = "artemis-genome" %}
-{% set version = "0.1.0" %}
+{% set version = "0.2.0" %}
 {% set python_min = python_min | default("3.10") %}
 
 package:
@@ -39,6 +39,11 @@ requirements:
   run:
     - python >={{ python_min }}
     - pyside6 >=6.5
+  # BAM and VCF reading are pure Python. BLAST+ is optional at runtime
+  # (bioconda `blast`); it is not a hard dependency so the package stays
+  # installable on Windows from conda-forge alone.
+  run_constrained:
+    - blast >=2.12
 
 test:
   requires:
@@ -47,13 +52,19 @@ test:
   imports:
     - artemis_genome
     - artemis_genome.io
+    - artemis_genome.bam
+    - artemis_genome.vcf
+    - artemis_genome.blast
   source_files:
     - tests/data/c1215.embl
+    - tests/data/MAL_8h.bam
+    - tests/data/MAL_8h.bam.bai
   commands:
     - pip check
     - artemis --version
     - artemis --help
     - artemis info tests/data/c1215.embl
+    - artemis coverage tests/data/MAL_8h.bam MAL1:100000-101000 -b 5
 
 about:
   home: https://github.com/DaneshMoradigaravand/artemis-genome
