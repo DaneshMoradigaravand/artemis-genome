@@ -72,10 +72,15 @@ class Document(QObject):
             self._starts = self.sequence.start_codons(self.translation_table) if self.sequence is not None else {f.label: [] for f in FRAMES}
         return self._starts
 
-    def plot(self, kind: str, window: int) -> list[tuple[int, float]]:
+    def plot(self, kind: str, window: int) -> list:
         key = (kind, window)
         if key not in self._plots:
-            self._plots[key] = self.sequence.window_plot(kind, window) if self.sequence is not None else []
+            if self.sequence is None:
+                self._plots[key] = []
+            elif kind == "gc_frame":
+                self._plots[key] = self.sequence.gc_frame_plot(window)
+            else:
+                self._plots[key] = self.sequence.window_plot(kind, window)
         return self._plots[key]
 
     def set_translation_table(self, table: int) -> None:
@@ -359,23 +364,149 @@ class Document(QObject):
         return os.path.abspath(path)
 
     def search_bases(self, pattern: str, from_pos: int = 0, both_strands: bool = True) -> tuple[int, int, int] | None:
-        """Next match of ``pattern`` after ``from_pos``; returns (start, end, strand)."""
+        """Next match of ``pattern`` (IUPAC codes allowed) starting after
+        ``from_pos``; wraps round to the start. Returns (start, end, strand)."""
+        import re
+
         from ..sequence import reverse_complement
 
         s = str(self.sequence)
         p = "".join(pattern.split()).lower()
+        if not p:
+            return None
+        iupac = {"r": "[ag]", "y": "[ct]", "s": "[cg]", "w": "[at]", "k": "[gt]", "m": "[ac]", "b": "[cgt]",
+                 "d": "[agt]", "h": "[act]", "v": "[acg]", "n": "[acgtn]"}
+        def rx(pat):
+            return re.compile("".join(iupac.get(c, re.escape(c)) for c in pat))
         hits = []
-        i = s.find(p, from_pos)
-        if i >= 0:
-            hits.append((i + 1, i + len(p), 1))
+        m = rx(p).search(s, from_pos)
+        if m:
+            hits.append((m.start() + 1, m.end(), 1))
         if both_strands:
             rc = reverse_complement(p)
-            j = s.find(rc, from_pos)
-            if j >= 0:
-                hits.append((j + 1, j + len(p), -1))
+            m = rx(rc).search(s, from_pos)
+            if m:
+                hits.append((m.start() + 1, m.end(), -1))
         if not hits and from_pos > 0:
             return self.search_bases(pattern, 0, both_strands)
         return min(hits) if hits else None
+
+    def find_by_key(self, key: str) -> list[Feature]:
+        """Navigator 'Goto Feature With This Key' (in sequence order)."""
+        k = key.strip().lower()
+        return [f for f in self.group.features if f.key.lower() == k]
+
+    def find_by_gene_name(self, name: str) -> list[Feature]:
+        """Navigator 'Goto Feature With Gene Name': /gene, /locus_tag,
+        /systematic_id, /primary_name, /label or the ID; ``*`` is a wildcard."""
+        import fnmatch
+
+        pat = name.strip().lower()
+        if "*" not in pat:
+            pat = f"{pat}*"  # 'fts' finds ftsA, ftsZ ... as in Artemis's prefix match
+        names = ("gene", "locus_tag", "systematic_id", "primary_name", "label", "ID", "Name", "synonym", "old_locus_tag")
+        out = []
+        for f in self.group.features:
+            vals = [f.label] + [v for k, v in f.qualifiers if k in names and v]
+            if any(fnmatch.fnmatchcase(v.lower(), pat) for v in vals):
+                out.append(f)
+        return out
+
+    def find_by_qualifier_value(self, text: str, qualifier: str | None = None) -> list[Feature]:
+        """Navigator 'Goto Feature With This Qualifier Value'; also matches
+        a bare qualifier name such as 'pseudo' or 'pseudogene'."""
+        t = text.strip().lower()
+        out = []
+        for f in self.group.features:
+            for k, v in f.qualifiers:
+                if qualifier and k != qualifier:
+                    continue
+                if (v is not None and t in v.lower()) or k.lower() == t:
+                    out.append(f)
+                    break
+        return out
+
+    def feature_base(self, feature: Feature, offset: int) -> int | None:
+        """Genome position of the 0-based ``offset`` in the feature's spliced
+        sequence (Goto ▸ Feature Base / Amino Acid)."""
+        if offset < 0:
+            return None
+        for s in feature.location.segments:
+            if offset < s.length:
+                return s.start + offset if s.strand >= 0 else s.end - offset
+            offset -= s.length
+        return None
+
+    # ---- entries ----------------------------------------------------------------
+    def new_entry(self, name: str = "no name") -> Entry:
+        e = Entry(name, format="embl")
+        self.group.add(e)
+        self.featuresChanged.emit()
+        return e
+
+    def copy_features_to(self, features: list[Feature], entry: Entry, move: bool = False) -> list[Feature]:
+        """Edit ▸ Copy / Move selected features to another entry."""
+        out = []
+        for f in list(features):
+            if f.entry is entry:
+                out.append(f)
+                continue
+            if move:
+                if f.entry is not None:
+                    f.entry.remove(f)
+                entry.add(f)
+                out.append(f)
+            else:
+                out.append(entry.add(f.copy()))
+        self.modified = True
+        if move:
+            self.selected = [f for f in self.selected if f in out]
+        self.featuresChanged.emit()
+        self.selectionChanged.emit()
+        return out
+
+    def subsequence_group(self, start: int, end: int) -> EntryGroup:
+        """Edit ▸ Subsequence (and Features): a new group holding bases
+        ``start..end`` (one 'no name' entry) and the features inside them,
+        shifted to the new coordinates (a second 'no name' entry)."""
+        from dataclasses import replace
+
+        seq = self.sequence.sub(start, end)
+        seq_entry = Entry("no name", sequence=seq, format="embl")
+        feat_entry = Entry("no name", format="embl")
+        for f in self.group.features:
+            if f.key == "source" or f.end < start or f.start > end:
+                continue
+            segs = []
+            for s in f.location.segments:
+                if s.end < start or s.start > end:
+                    continue
+                lo, hi = max(s.start, start), min(s.end, end)
+                segs.append(replace(s, start=lo - start + 1, end=hi - start + 1,
+                                    partial_start=s.partial_start or s.start < start,
+                                    partial_end=s.partial_end or s.end > end))
+            g = f.copy()
+            g.location = replace(f.location, segments=segs)
+            feat_entry.add(g)
+        return EntryGroup([seq_entry, feat_entry])
+
+    def selection_embl(self) -> str:
+        """View ▸ Selection: the selected features as EMBL feature table lines
+        (or the selected bases as EMBL sequence lines)."""
+        from ..io._insdc import format_feature
+
+        if self.selected:
+            return "\n".join("\n".join(format_feature(f, "FT   ")) for f in self.selected) + "\n"
+        b = self.selection_bounds()
+        if not b:
+            return ""
+        bases = self.sequence.sub(b[0], b[1], self.selected_strand)
+        lines = [f"SQ   Sequence {len(bases)} BP;"]
+        for i in range(0, len(bases), 60):
+            chunk = bases[i : i + 60]
+            groups = " ".join(chunk[j : j + 10] for j in range(0, len(chunk), 10))
+            lines.append(f"     {groups:<66}{i + len(chunk):>9}")
+        return "\n".join(lines) + "\n//\n"
 
     def find_features(self, text: str) -> list[Feature]:
         t = text.lower()

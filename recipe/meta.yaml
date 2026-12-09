@@ -13,7 +13,7 @@
 # (the repository must be public for the build farms to download it).
 
 {% set name = "artemis-genome" %}
-{% set version = "0.5.0" %}
+{% set version = "0.6.0" %}
 {% set python_min = python_min | default("3.10") %}
 
 package:

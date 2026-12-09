@@ -135,26 +135,95 @@ class Sequence:
         ``at_skew`` ((A-T)/(A+T)) or ``gc3`` (GC at codon position 3, frame +1).
         Artemis's default GC window is 120 bases.
         """
+        if kind not in ("gc", "gc_skew", "at_skew", "gc3"):
+            raise ValueError(f"unknown plot kind {kind!r}")
         step = step or max(1, window // 10)
-        s = self._seq
+        n = len(self._seq)
+        if n < window:
+            window = n
+        if window % step:
+            step = next(d for d in range(step, 0, -1) if window % d == 0)
         out: list[tuple[int, float]] = []
-        if len(s) < window:
-            window = len(s)
-        for start in range(0, max(1, len(s) - window + 1), step):
-            w = s[start : start + window]
-            if kind == "gc3":
-                first = (3 - start % 3) % 3  # align to frame +1
-                w = w[first + 2 :: 3]
-            g, c, a, t = w.count("g"), w.count("c"), w.count("a"), w.count("t")
+        frame = kind == "gc3"
+        for start, acc in self._window_sums(window, step, frame):
+            if frame:
+                g, c, a, t = acc[8:12]  # 0-based positions = 2 mod 3: codon position 3 of frame +1
+            else:
+                g, c, a, t = acc
             if kind in ("gc", "gc3"):
                 v = (g + c) / (g + c + a + t) if (g + c + a + t) else 0.0
             elif kind == "gc_skew":
                 v = (g - c) / (g + c) if (g + c) else 0.0
-            elif kind == "at_skew":
-                v = (a - t) / (a + t) if (a + t) else 0.0
             else:
-                raise ValueError(f"unknown plot kind {kind!r}")
+                v = (a - t) / (a + t) if (a + t) else 0.0
             out.append((start + window // 2 + 1, v))
+        return out
+
+    def gc_frame_plot(self, window: int = 120, step: int | None = None) -> list[tuple[int, tuple[float, float, float]]]:
+        """Artemis's "GC Frame Plot": %GC at the 3rd position of codons in
+        frames +1, +2 and +3 (the 1st, 2nd and 3rd lines), as percentages."""
+        step = step or max(3, window // 8 // 3 * 3)
+        window = max(step, window // step * step)
+        out = []
+        for start, acc in self._window_sums(window, step, True):
+            vals = []
+            for fr in range(3):  # frame +fr+1 starts at 0-based fr; its 3rd base is fr+2
+                r = (fr + 2) % 3
+                g, c, a, t = acc[r * 4 : r * 4 + 4]
+                tot = g + c + a + t
+                vals.append(100.0 * (g + c) / tot if tot else 0.0)
+            out.append((start + window // 2 + 1, tuple(vals)))
+        return out
+
+    def _window_sums(self, window: int, step: int, by_frame: bool):
+        """Yield (0-based window start, counts) for windows of ``window``
+        bases every ``step`` bases (``step`` must divide ``window``)."""
+        k = window // step
+        blocks = self._block_counts(step, by_frame)
+        if not blocks:
+            return
+        width = len(blocks[0])
+        acc = [0] * width
+        for i, blk in enumerate(blocks):
+            for j in range(width):
+                acc[j] += blk[j]
+            if i >= k:
+                old = blocks[i - k]
+                for j in range(width):
+                    acc[j] -= old[j]
+            if i >= k - 1:
+                yield (i - k + 1) * step, acc
+
+    def _block_counts(self, step: int, by_frame: bool) -> list[tuple[int, ...]]:
+        """g, c, a, t counts in consecutive ``step``-base blocks; with
+        ``by_frame`` the counts are split by (0-based position mod 3)."""
+        s = self._seq
+        n = len(s)
+        out = []
+        if not by_frame:
+            for b in range(0, n - step + 1, step):
+                w = s[b : b + step]
+                out.append((w.count("g"), w.count("c"), w.count("a"), w.count("t")))
+            return out
+        if step % 3 == 0:
+            # every block starts in the same frame: split the sequence once
+            cls = [s[r::3] for r in range(3)]
+            m = step // 3
+            for b in range(0, n - step + 1, step):
+                row = []
+                for r in range(3):
+                    w = cls[r][b // 3 : b // 3 + m]
+                    row += (w.count("g"), w.count("c"), w.count("a"), w.count("t"))
+                out.append(tuple(row))
+            return out
+        for b in range(0, n - step + 1, step):
+            w = s[b : b + step]
+            row = [0] * 12
+            for off in range(3):
+                sub = w[off::3]
+                r = (b + off) % 3
+                row[r * 4 : r * 4 + 4] = (sub.count("g"), sub.count("c"), sub.count("a"), sub.count("t"))
+            out.append(tuple(row))
         return out
 
     # ---- frames -----------------------------------------------------------

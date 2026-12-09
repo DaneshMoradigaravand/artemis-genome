@@ -180,7 +180,12 @@ class Feature:
     # ---- sequence ----------------------------------------------------------
     def bases(self, sequence=None) -> str:
         """Spliced nucleotide sequence in the feature's reading direction."""
-        seq = sequence if sequence is not None else (self.entry.sequence if self.entry else None)
+        seq = sequence
+        if seq is None and self.entry is not None:
+            seq = self.entry.sequence
+            group = getattr(self.entry, "group", None)
+            if seq is None and group is not None:
+                seq = group.sequence  # a feature-only entry (e.g. a .tab file) read onto a sequence
         if seq is None:
             raise ValueError("feature has no sequence; pass one or add it to an Entry")
         return "".join(seq.sub(s.start, s.end, s.strand) for s in self.location.segments if s.kind != "^" and not s.remote)

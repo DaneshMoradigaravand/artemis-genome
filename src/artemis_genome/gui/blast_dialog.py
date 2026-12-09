@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
-    QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QRadioButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..blast import (
@@ -238,11 +239,32 @@ class HitsDialog(QDialog):
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         t.horizontalHeader().setStretchLastSection(True)
         t.cellDoubleClicked.connect(self._goto)
+        t.setSelectionBehavior(QTableWidget.SelectRows)
+        self.hits = hits
+        self.alignment = QPlainTextEdit()
+        self.alignment.setReadOnly(True)
+        mono = QFont("Courier")
+        mono.setStyleHint(QFont.Monospace)
+        self.alignment.setFont(mono)
+        self.alignment.setPlaceholderText("Click a hit to see its alignment")
+        t.currentCellChanged.connect(lambda r, *_: self.show_alignment(r))
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Double-click a hit to show it. Hits were added as features in the entry "
-                             f"'<b>{entry.name}</b>' (File ▸ Save entry as… to keep them)."))
-        lay.addWidget(t)
+        lay.addWidget(QLabel("Click a hit to see the alignment, double-click to show it on the genome. Hits were added as "
+                             f"features in the entry '<b>{entry.name}</b>' (File ▸ Save an entry as… to keep them)."))
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(t)
+        split.addWidget(self.alignment)
+        split.setSizes([220, 200])
+        lay.addWidget(split)
         self.table = t
+        self.resize(950, 600)
+
+    def show_alignment(self, row: int) -> str:
+        from ..blast import alignment_text
+
+        text = alignment_text(self.hits[row]) if 0 <= row < len(self.hits) else ""
+        self.alignment.setPlainText(text)
+        return text
 
     def _goto(self, row, _col):
         if row < len(self._feats):

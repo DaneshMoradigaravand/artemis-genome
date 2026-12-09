@@ -6,9 +6,10 @@ import os
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressDialog, QSplitter,
+    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QProgressDialog, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -18,12 +19,12 @@ from ..entry import Entry, EntryGroup
 from ..feature import Feature
 from ..io import ParseError, load, read, write
 from ..location import Location
-from .dialogs import FeatureEditor, Navigator, OrfDialog, SequenceViewer
+from .dialogs import FeatureEditor, GotoFeaturePositionDialog, Navigator, OrfDialog, SequenceViewer, TextViewer
 from .document import Document
 from .feature_display import FeatureDisplay
 from .feature_list import FeatureList
 from .blast_dialog import BlastDialog, BlastWorker, HitsDialog, add_hits_entry
-from .plots import PLOTS, PlotWidget
+from .plots import PLOTS, FeaturePlotDialog, GraphPanel
 from .tracks import TrackPanel, is_track_file
 
 TRACK_FILTER = "Reads and variants (*.bam *.vcf *.vcf.gz *.vcf.bgz);;All files (*)"
@@ -53,8 +54,10 @@ class MainWindow(QMainWindow):
         self.overview = FeatureDisplay(d)
         self.overview.canvas.lane_h = 14
         self.detail = FeatureDisplay(d)
-        self.plot = PlotWidget(d, self.overview.canvas, "gc")
-        self.plot.setVisible(True)
+        self.graphs = GraphPanel(d, self.overview.canvas)
+        self.plot = self.graphs.plots["gc"]
+        for kind, a in self._graph_actions.items():
+            self.graphs.show_plot(kind, a.isChecked())
         self.features = FeatureList(d)
         top = QWidget()
         tl = QVBoxLayout(top)
@@ -71,7 +74,7 @@ class MainWindow(QMainWindow):
         self.selection_info.setStyleSheet("QLabel { background: #ffffd0; padding: 2px 4px; }")
         tl.addWidget(self.entry_bar)
         tl.addWidget(self.selection_info)
-        tl.addWidget(self.plot)
+        tl.addWidget(self.graphs)
         tl.addWidget(self.overview, 1)
         self.tracks = TrackPanel(d, self.detail.canvas)
         split = QSplitter(Qt.Vertical)
@@ -106,7 +109,10 @@ class MainWindow(QMainWindow):
         self._act(m, "Read BLAST tabular results…", self.read_blast_dialog)
         m.addSeparator()
         self._act(m, "&Save default entry", self.save, QKeySequence.Save)
-        self._act(m, "Save entry &as…", self.save_as, QKeySequence.SaveAs)
+        self._act(m, "Save default entry &as…", self.save_as, QKeySequence.SaveAs)
+        self.save_entry_menu = m.addMenu("Save an Entry As")
+        self.save_entry_menu.aboutToShow.connect(self._fill_save_entry_menu)
+        self._act(m, "Save all entries", self.save_all)
         m.addSeparator()
         w = m.addMenu("&Write")
         self._act(w, "Bases of selection (FASTA)…", lambda: self.write_selection("bases"))
@@ -123,17 +129,26 @@ class MainWindow(QMainWindow):
         self._act(m, "&Edit selected feature…", lambda: self.doc and self.doc.selected and self.edit_feature(self.doc.selected[0]), "Ctrl+E")
         self._act(m, "&Delete selected features", self.delete_selected, QKeySequence.Delete)
         self._act(m, "Reverse and complement selected features", self.flip_selected)
+        self.copy_to_menu = m.addMenu("Copy selected features to")
+        self.copy_to_menu.aboutToShow.connect(lambda: self._fill_entry_menu(self.copy_to_menu, False))
+        self.move_to_menu = m.addMenu("Move selected features to")
+        self.move_to_menu.aboutToShow.connect(lambda: self._fill_entry_menu(self.move_to_menu, True))
         m.addSeparator()
+        self._act(m, "Subsequence (and Features)", self.subsequence_window)
         self._act(m, "Insert bases at selection…", self.insert_bases)
 
         m = mb.addMenu("&Create")
         self._act(m, "&New feature from selected bases…", self.new_feature, "Ctrl+K")
+        self._act(m, "New &entry", self.new_entry)
         self._act(m, "Mark &open reading frames…", self.mark_orfs)
 
         m = mb.addMenu("&View")
         self._act(m, "&Bases of selection…", lambda: self.view_selection("bases"), "Ctrl+Shift+B")
         self._act(m, "&Amino acids of selection…", lambda: self.view_selection("aa"), "Ctrl+Shift+A")
+        self._act(m, "&Selection (EMBL format)…", self.view_selection_embl, "Ctrl+Shift+E")
+        self._act(m, "&Feature plots…", self.feature_plots)
         m.addSeparator()
+        self._act(m, "Zoom to selection", self.zoom_to_selection)
         self._act(m, "Zoom overview to whole sequence", lambda: self.doc and self.overview.canvas.show_all())
         self._act(m, "Zoom base view to bases", lambda: self.doc and self.detail.canvas.set_view(self.detail.canvas.start, 1 / 9))
         m.addSeparator()
@@ -152,22 +167,30 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("&Run")
         self._act(m, "&BLAST…", self.run_blast, "Ctrl+B")
+        web = m.addMenu("NCBI BLAST in web browser")
+        for prog, what in (("blastn", "bases of selection vs nucleotides"), ("blastx", "bases of selection vs proteins"),
+                           ("tblastx", "translated bases vs translated nucleotides"), ("blastp", "amino acids of selection vs proteins")):
+            self._act(web, f"{prog} ({what})", lambda _=False, p=prog: self.web_blast(p))
 
         m = mb.addMenu("&Graph")
-        g = QActionGroup(self)
+        self._graph_actions = {}
         for kind, (title, _, _) in PLOTS.items():
-            a = self._act(m, title, lambda _=False, k=kind: self.doc and (self.plot.setVisible(True), self.plot.set_kind(k)), checkable=True, checked=kind == "gc")
-            g.addAction(a)
+            self._graph_actions[kind] = self._act(m, title, lambda on, k=kind: self.doc and self.graphs.show_plot(k, on), checkable=True, checked=kind == "gc")
+        m.aboutToShow.connect(self._sync_graph_menu)
         m.addSeparator()
-        self._act(m, "Set window size…", self.set_window)
-        self._act(m, "Hide graph", lambda: self.doc and self.plot.setVisible(not self.plot.isVisible()))
+        self._act(m, "Set the window size of the GC graph…", self.set_window)
 
         m = mb.addMenu("&Goto")
         self._act(m, "&Navigator…", self.navigator, "Ctrl+G")
         self._act(m, "Start of selection", lambda: self._goto_sel(True), "Ctrl+Left")
         self._act(m, "End of selection", lambda: self._goto_sel(False), "Ctrl+Right")
+        self._act(m, "Feature start", lambda: self._goto_feature_end(True))
+        self._act(m, "Feature end", lambda: self._goto_feature_end(False))
         self._act(m, "Start of sequence", lambda: self.doc and self.doc.goto(1), "Ctrl+Home")
         self._act(m, "End of sequence", lambda: self.doc and self.doc.goto(self.doc.length), "Ctrl+End")
+        m.addSeparator()
+        self._act(m, "Feature base…", lambda: self.goto_feature_position(False))
+        self._act(m, "Feature amino acid…", lambda: self.goto_feature_position(True))
 
         m = mb.addMenu("&Help")
         self._act(m, "About", self.about)
@@ -214,8 +237,19 @@ class MainWindow(QMainWindow):
             cb.setChecked(id(e) not in d.hidden_entries)
             cb.setToolTip("Show or hide this entry's features")
             cb.toggled.connect(lambda on, e=e: self.doc.set_entry_visible(e, on))
+            cb.setContextMenuPolicy(Qt.CustomContextMenu)
+            cb.customContextMenuRequested.connect(lambda pt, e=e, cb=cb: self._entry_menu(e, cb.mapToGlobal(pt)))
             self._entry_layout.insertWidget(self._entry_layout.count() - 1, cb)
             self._entry_boxes[id(e)] = cb
+        default = d.group.default_entry
+        for e in d.group.entries:
+            cb = self._entry_boxes.get(id(e))
+            if cb is not None:
+                f = cb.font()
+                f.setBold(e is default)
+                cb.setFont(f)
+                cb.setToolTip("Show or hide this entry's features" + (" (default entry: new features go here)" if e is default else "")
+                              + ". Right-click for more.")
 
     def _status(self):
         d = self.doc
@@ -493,6 +527,154 @@ class MainWindow(QMainWindow):
         d.group.add(entry)
         d.featuresChanged.emit()
         self.statusBar().showMessage(f"Marked {len(entry.features):,} open reading frames in a new entry 'ORFs'")
+
+    # ---- entries ------------------------------------------------------------
+    def _entry_name(self, e: Entry) -> str:
+        return e.name or (os.path.basename(e.path) if e.path else "no name")
+
+    def _entry_menu(self, entry: Entry, pos):
+        m = QMenu(self)
+        m.addAction("Set as default entry", lambda: self.set_default_entry(entry))
+        m.addAction("Save entry as…", lambda: self.save_entry_as(entry))
+        m.exec(pos)
+
+    def set_default_entry(self, entry: Entry):
+        self.doc.group.default_entry = entry
+        self._sync_entry_bar()
+
+    def new_entry(self):
+        if self.doc is None:
+            return None
+        e = self.doc.new_entry()
+        self.statusBar().showMessage("Created a new empty entry 'no name'. Right-click it in the entry bar to make it the default.", 8000)
+        return e
+
+    def _fill_entry_menu(self, menu: QMenu, move: bool):
+        menu.clear()
+        if self.doc is None:
+            return
+        for i, e in enumerate(self.doc.group.entries, 1):
+            menu.addAction(f"{i}. {self._entry_name(e)}", lambda e=e: self.copy_features_to(e, move))
+
+    def copy_features_to(self, entry: Entry, move: bool = False):
+        d = self.doc
+        if d is None or not d.selected:
+            QMessageBox.information(self, "No features selected", "Select one or more features first.")
+            return
+        n = len(d.selected)
+        d.copy_features_to(list(d.selected), entry, move)
+        self.statusBar().showMessage(f"{'Moved' if move else 'Copied'} {n} feature(s) to {self._entry_name(entry)}", 6000)
+
+    def _fill_save_entry_menu(self):
+        m = self.save_entry_menu
+        m.clear()
+        if self.doc is None:
+            return
+        for i, e in enumerate(self.doc.group.entries, 1):
+            m.addAction(f"{i}. {self._entry_name(e)}…", lambda e=e: self.save_entry_as(e))
+
+    def save_entry_as(self, entry: Entry, path: str | None = None, fmt: str | None = None) -> str | None:
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, f"Save entry {self._entry_name(entry)} as", entry.path or self._entry_name(entry), SAVE_FILTER)
+            if not path:
+                return None
+        try:
+            out = self.doc.save_entry(entry, path, fmt)
+        except (OSError, ValueError) as err:
+            QMessageBox.critical(self, "Save failed", str(err))
+            return None
+        if entry.name in ("", "no name"):
+            entry.name = os.path.basename(path)
+            self._entry_boxes[id(entry)].setText(entry.name)
+        self._update_title()
+        return out
+
+    def save_all(self):
+        if self.doc is None:
+            return
+        for e in self.doc.group.entries:
+            if e.path and not e.path.endswith(".gz") and e.format not in ("fasta", "raw"):
+                self.doc.save_entry(e)
+            elif e.features or e is self.doc.group.default_entry:
+                self.save_entry_as(e)
+        self._update_title()
+
+    def subsequence_window(self):
+        d = self.doc
+        if d is None or not (b := d.selection_bounds()):
+            QMessageBox.information(self, "Subsequence", "Select a range of bases first (drag along the DNA lines, or use the Navigator).")
+            return None
+        group = d.subsequence_group(*b)
+        w = MainWindow(group)
+        w.confirm_close = self.confirm_close
+        w.resize(self.size())
+        w.setWindowTitle(f"{w.windowTitle()}  [bases {b[0]:,}..{b[1]:,} of {d.title}]")
+        w.show()
+        self._children = getattr(self, "_children", []) + [w]
+        return w
+
+    # ---- view / goto -----------------------------------------------------------
+    def view_selection_embl(self):
+        if not self._need_selection():
+            return None
+        dlg = TextViewer("Selection (EMBL format)", self.doc.selection_embl(), self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
+        return dlg
+
+    def feature_plots(self):
+        d = self.doc
+        cds = [f for f in (d.selected if d else []) if f.key in ("CDS", "cds?")]
+        if not cds:
+            QMessageBox.information(self, "Feature plots", "Select a CDS feature first.")
+            return None
+        dlg = FeaturePlotDialog(cds[0], self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
+        return dlg
+
+    def zoom_to_selection(self):
+        if self.doc and self.doc.selection_bounds():
+            self.detail.canvas.zoom_to_selection()
+
+    def _goto_feature_end(self, start: bool):
+        d = self.doc
+        if not d or not d.selected:
+            return
+        f = d.selected[0]
+        # Artemis: the start is the first base in reading direction
+        forward = f.strand >= 0
+        pos = (f.start if forward else f.end) if start else (f.end if forward else f.start)
+        d.goto(pos)
+
+    def goto_feature_position(self, amino_acid: bool):
+        d = self.doc
+        if not d or not d.selected:
+            QMessageBox.information(self, "Goto", "Select a feature first.")
+            return None
+        dlg = GotoFeaturePositionDialog(d, d.selected[0], amino_acid, self)
+        dlg.open()
+        return dlg
+
+    def _sync_graph_menu(self):
+        if self.doc is None:
+            return
+        for kind, a in self._graph_actions.items():
+            a.setChecked(not self.graphs.plots[kind].isHidden())
+
+    def web_blast(self, program: str) -> str | None:
+        from ..blast import ncbi_blast_url
+
+        if not self._need_selection():
+            return None
+        recs = self.doc.selection_records("aa" if program == "blastp" else "bases")
+        seq = recs[0][1].rstrip("*") if len(recs) == 1 else self.doc.to_fasta(recs)
+        QApplication.clipboard().setText(seq)
+        url = ncbi_blast_url(program, seq if len(seq) <= 6000 else "")
+        QDesktopServices.openUrl(QUrl(url))
+        note = "" if len(seq) <= 6000 else " The sequence is too long for a link: paste it into the query box."
+        self.statusBar().showMessage(f"Opened NCBI {program}; the query is also on the clipboard.{note}", 10000)
+        return url
 
     # ---- misc ------------------------------------------------------------
     def set_window(self):

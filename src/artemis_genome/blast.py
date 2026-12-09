@@ -21,7 +21,7 @@ from .location import Location, Segment
 PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx")
 QUERY_TYPE = {"blastn": "dna", "blastx": "dna", "tblastx": "dna", "blastp": "protein", "tblastn": "protein"}
 SUBJECT_TYPE = {"blastn": "dna", "tblastn": "dna", "tblastx": "dna", "blastp": "protein", "blastx": "protein"}
-OUTFMT = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore stitle"
+OUTFMT = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore stitle positive qseq sseq"
 REMOTE_DATABASES = ("nt", "core_nt", "nr", "refseq_protein", "refseq_select_rna", "swissprot", "pdb")
 
 
@@ -44,6 +44,9 @@ class BlastHit:
     evalue: float
     bitscore: float
     title: str = ""
+    positive: int | None = None
+    qseq: str = ""
+    sseq: str = ""
 
     @property
     def subject_strand(self) -> int:
@@ -67,8 +70,82 @@ def parse_tabular(text_or_path: str | os.PathLike) -> list[BlastHit]:
         if len(c) < 12:
             raise BlastError(f"not BLAST tabular output: {line[:80]!r}")
         hits.append(BlastHit(c[0], c[1], float(c[2]), int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7]),
-                             int(c[8]), int(c[9]), float(c[10]), float(c[11]), c[12] if len(c) > 12 else ""))
+                             int(c[8]), int(c[9]), float(c[10]), float(c[11]), c[12] if len(c) > 12 else "",
+                             int(c[13]) if len(c) > 13 and c[13].isdigit() else None,
+                             c[14] if len(c) > 14 else "", c[15] if len(c) > 15 else ""))
     return hits
+
+
+# BLOSUM62 off-diagonal pairs with a positive score: BLAST's "+" (conservative substitution).
+_POSITIVE_PAIRS = {frozenset(p) for p in ("AS", "RQ", "RK", "ND", "NH", "NS", "DE", "QE", "QK", "EK", "HY",
+                                          "IL", "IM", "IV", "LM", "LV", "MV", "FW", "FY", "ST", "WY")}
+
+
+def alignment_text(hit: BlastHit, width: int = 60, protein: bool | None = None) -> str:
+    """BLAST-style pairwise alignment of a hit (needs qseq/sseq): query on
+    top, subject below, and between them the residue for identities, '+'
+    for conservative substitutions (positives) and a space otherwise."""
+    q, s = hit.qseq, hit.sseq
+    if not q or not s:
+        return "(no alignment: these results were made without qseq/sseq columns)"
+    if protein is None:
+        protein = bool(set(q.upper()) - set("ACGTUN-"))
+    mid = []
+    ident = pos = gaps = 0
+    for a, b in zip(q.upper(), s.upper()):
+        if a == "-" or b == "-":
+            gaps += 1
+            mid.append(" ")
+        elif a == b:
+            ident += 1
+            pos += 1
+            mid.append(a if protein else "|")
+        elif protein and frozenset((a, b)) in _POSITIVE_PAIRS:
+            pos += 1
+            mid.append("+")
+        else:
+            mid.append(" ")
+    n = len(q)
+    head = [f"{hit.title or hit.subject}",
+            f"Score = {hit.bitscore:g} bits, Expect = {hit.evalue:g}",
+            f"Identities = {ident}/{n} ({100 * ident // max(1, n)}%)"
+            + (f", Positives = {pos}/{n} ({100 * pos // max(1, n)}%)" if protein else "")
+            + f", Gaps = {gaps}/{n} ({100 * gaps // max(1, n)}%)", ""]
+    qstep = 1 if hit.qend >= hit.qstart else -1
+    sstep = 1 if hit.send >= hit.sstart else -1
+    # residues per alignment column in query/subject coordinates (3 for translated sides)
+    qmul = 3 if protein and _is_translated(hit, "q") else 1
+    smul = 3 if protein and _is_translated(hit, "s") else 1
+    qpos, spos = hit.qstart, hit.sstart
+    mids = "".join(mid)
+    for i in range(0, n, width):
+        qa, sa, ma = q[i : i + width], s[i : i + width], mids[i : i + width]
+        qn = sum(c != "-" for c in qa) * qmul
+        sn = sum(c != "-" for c in sa) * smul
+        qe = qpos + qstep * (qn - 1) if qn else qpos
+        se = spos + sstep * (sn - 1) if sn else spos
+        head += [f"Query  {qpos:<8} {qa}  {qe}", f"       {'':<8} {ma}", f"Sbjct  {spos:<8} {sa}  {se}", ""]
+        qpos = qe + qstep if qn else qpos
+        spos = se + sstep if sn else spos
+    return "\n".join(head)
+
+
+def _is_translated(hit: BlastHit, side: str) -> bool:
+    # A translated side spans ~3x the aligned residues in nucleotide coordinates.
+    span = abs((hit.qend if side == "q" else hit.send) - (hit.qstart if side == "q" else hit.sstart)) + 1
+    seq = hit.qseq if side == "q" else hit.sseq
+    residues = sum(c != "-" for c in seq)
+    return residues > 0 and span >= 2.5 * residues
+
+
+def ncbi_blast_url(program: str, sequence: str) -> str:
+    """The NCBI web BLAST page for ``program`` with the query filled in."""
+    from urllib.parse import urlencode
+
+    params = {"PAGE_TYPE": "BlastSearch", "PROGRAM": program, "LINK_LOC": "blasthome"}
+    if sequence:
+        params["QUERY"] = sequence
+    return "https://blast.ncbi.nlm.nih.gov/Blast.cgi?" + urlencode(params)
 
 
 def find_program(program: str) -> str | None:

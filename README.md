@@ -106,6 +106,30 @@ The window follows the classic Artemis layout:
   * Press `Z` to zoom to the selection. Source features are hidden unless you
     turn on View ▸ Show source features. The entry bar has a checkbox to
     show or hide each entry.
+* **Course-style workflows** (as in the Artemis practicals):
+  * Goto menu: start and end of the selection, of the selected feature and
+    of the sequence, plus *Feature base…* and *Feature amino acid…* to jump
+    to a position inside the selected feature. Right-click ▸ *Zoom to
+    Selection*.
+  * Navigator (Ctrl+G): go to a base, a gene name (`fts` finds ftsA, ftsZ…),
+    a feature key (`tRNA`), a qualifier value (`pseudogene`), a base pattern
+    (IUPAC codes allowed) or an amino acid string (`X` matches anything,
+    all six frames). Press Goto again for the next match.
+  * View ▸ *Selection (EMBL format)* and View ▸ *Feature plots* (Kyte-Doolittle
+    hydrophobicity, Hopp-Woods hydrophilicity and Lupas coiled coils for a
+    CDS).
+  * Graph menu: tick any number of graphs (GC content, GC frame plot, GC and
+    AT deviation). Each graph has a window-size scrollbar on its right and a
+    right-click *Set the Window Size…*.
+  * Run ▸ *NCBI BLAST in web browser* opens blastn, blastx, tblastx or blastp
+    with the selection filled in (it is also copied to the clipboard). BLAST
+    results show each hit's alignment, with identities and "+" for positives.
+  * Edit ▸ *Subsequence (and Features)* opens the selected region in a new
+    window with two "no name" entries (bases, and features). Create ▸ *New
+    entry*, Edit ▸ *Copy / Move selected features to* an entry, and File ▸
+    *Save an Entry As* to write any entry, for example as `spi2.tab` or a
+    combined EMBL file. Right-click an entry in the entry bar to make it the
+    default entry.
 * **Extract the selection**: drag along a DNA line to select bases (on the
   reverse line you get the reverse complement), or click features. Then
   Edit ▸ Copy bases (Ctrl+C) / Copy amino acids (Ctrl+Shift+C), View ▸

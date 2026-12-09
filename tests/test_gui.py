@@ -278,3 +278,112 @@ def test_source_and_entry_visibility(window):
     box = next(iter(window._entry_boxes.values()))
     box.setChecked(False)
     assert d.features_in(1, d.length) == []
+
+
+def test_course_goto_and_navigator(window):
+    from artemis_genome.gui.dialogs import GotoFeaturePositionDialog
+
+    d = window.doc
+    f = d.group.default_entry.get("SPBC1215.02c")  # reverse strand, 8 exons
+    d.select([f])
+    window._goto_feature_end(True)
+    c = window.detail.canvas
+    assert c.start <= f.end <= c.end
+    dlg = GotoFeaturePositionDialog(d, f, True, window)
+    lo, hi = dlg.goto(1)
+    assert (lo, hi) == (f.end - 2, f.end) and d.selected_strand == -1
+    assert "codon 1 (M)" in d.selection_text()
+    dlg = GotoFeaturePositionDialog(d, f, False, window)
+    assert dlg.goto(34) == (5389, 5389)  # first base of exon 2 (reverse strand)
+
+    nav = Navigator(d, window)
+    nav.mode_key.setChecked(True)
+    nav.key.setCurrentText("tRNA")
+    nav.go()
+    assert d.selected[0].key == "tRNA"
+    nav.mode_name.setChecked(True)
+    nav.name.setText("SPBC1215.0")
+    nav.go()
+    nav.go()
+    assert d.selected[0].label == "SPBC1215.02c" and "2 of 2" in nav.status.text()
+    nav.mode_qual.setChecked(True)
+    nav.qual.setText("splice donor")
+    nav.go()
+    assert d.selected[0].key == "misc_feature"
+    prot = f.translate()
+    nav.mode_aa.setChecked(True)
+    nav.aa.setText(prot[10] + "X" + prot[12:16])
+    nav.go()
+    assert d.selected_strand == -1 and "frame" in nav.status.text()
+    nav.mode_pattern.setChecked(True)
+    nav.pattern.setText("gtacgnn")
+    nav.go()
+    assert d.selected_range and d.selected_range[1] - d.selected_range[0] == 6
+
+
+def test_course_views_and_plots(window, qtbot):
+    from artemis_genome.gui.plots import coiled_coil_plot, scale_plot, KYTE_DOOLITTLE
+
+    d = window.doc
+    f = d.group.default_entry.get("SPBC1215.01")
+    d.select([f])
+    v = window.view_selection_embl()
+    assert v.edit.toPlainText().startswith("FT   CDS             join(1501..1760,1844..2456)")
+    dlg = window.feature_plots()
+    assert len(dlg.plots) == 3 and all(p.points for p in dlg.plots[:2])
+    dlg.grab()
+    assert scale_plot("IIIIIII", KYTE_DOOLITTLE) == [(4, 4.5)]
+    cc = coiled_coil_plot("LKELEKRLEELEKKLKELEKRLEELEKKLKELEK")  # leucine zipper-like
+    assert cc and max(v for _, v in cc) > 0.9
+    assert coiled_coil_plot("P" * 40)[0][1] < 0.01
+    window.zoom_to_selection()
+    assert window.detail.canvas.start <= f.start and window.detail.canvas.end >= f.end
+    for kind in ("gc_frame", "gc_skew"):
+        window._graph_actions[kind].trigger()
+        assert not window.graphs.plots[kind].isHidden()
+    window.graphs.plots["gc_frame"].set_window(240)
+    window.graphs.grab()
+    assert d.plot("gc_frame", 240) and len(d.plot("gc_frame", 240)[0][1]) == 3
+
+
+def test_course_entries_subsequence_and_save(window, tmp_path, data):
+    import artemis_genome as art
+
+    d = window.doc
+    e2 = window.new_entry()
+    assert len(d.group.entries) == 2 and e2.name == "no name"
+    tr = [f for f in d.group.features if f.key == "tRNA"]
+    d.select(tr)
+    window.copy_features_to(e2)
+    assert len(e2.features) == 1 and len(d.group.default_entry.get_all if False else d.group.entries[0].features) > 1
+    d.select([d.group.entries[0].get("SPBC1215.01")])
+    window.copy_features_to(e2, move=True)
+    assert len(e2.features) == 2 and d.group.entries[0].get("SPBC1215.01") is None
+    window.set_default_entry(e2)
+    assert d.group.default_entry is e2
+    path = window.save_entry_as(e2, str(tmp_path / "ssa.tab"))
+    assert path and len(art.io.read(path)[0].features) == 2
+
+    d.select_range(1400, 2600)
+    w = window.subsequence_window()
+    sub = w.doc
+    assert sub.length == 1201 and [e.name for e in sub.group.entries] == ["no name", "no name"]
+    g = next(f for f in sub.group.features if f.label == "SPBC1215.01")
+    assert str(g.location) == "join(102..361,445..1057)"
+    assert g.translate() == d.group.entries[1].get("SPBC1215.01").translate()
+    # copy annotation into the sequence entry and save as EMBL (course exercise 4)
+    seq_entry, feat_entry = sub.group.entries
+    sub.copy_features_to(list(feat_entry.features), seq_entry)
+    out = w.save_entry_as(seq_entry, str(tmp_path / "spi2.embl"))
+    back = art.io.load(out)
+    assert back.length == 1201 and len(back.features) == len(feat_entry.features)
+    w.close()
+
+
+def test_blast_alignment_text():
+    from artemis_genome.blast import BlastHit, alignment_text, ncbi_blast_url
+
+    h = BlastHit("q", "s", 80.0, 5, 1, 0, 1, 5, 10, 14, 1e-5, 20.0, "gyrA", 4, "MKILV", "MRIL-")
+    text = alignment_text(h)
+    assert "M+IL " in text and "Positives = 4/5" in text and "Gaps = 1/5" in text
+    assert "QUERY=MKILV" in ncbi_blast_url("blastp", "MKILV")

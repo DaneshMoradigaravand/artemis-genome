@@ -21,6 +21,7 @@ class Entry:
     def __init__(self, name: str = "", features: Iterable[Feature] = (), sequence: Sequence | str | None = None, *, header: dict | None = None, format: str | None = None):
         self.name = name
         self.sequence: Sequence | None = Sequence(sequence, name) if isinstance(sequence, str) else sequence
+        self.group: "EntryGroup | None" = None
         # header holds format-specific metadata: e.g. {'embl': raw_lines} or
         # {'genbank': raw_lines}, plus parsed 'description', 'accession',
         # 'topology', 'molecule', 'gff_directives', 'translation_table'.
@@ -148,6 +149,7 @@ class EntryGroup:
 
     def __init__(self, entries: Iterable[Entry] = ()):
         self.entries: list[Entry] = []
+        self._default: Entry | None = None
         for e in entries:
             self.add(e)
 
@@ -155,6 +157,7 @@ class EntryGroup:
         if self.sequence is not None and entry.sequence is not None and len(entry.sequence) != len(self.sequence):
             raise ValueError(f"entry {entry.name!r} sequence length {len(entry.sequence)} differs from the group's {len(self.sequence)}")
         self.entries.append(entry)
+        entry.group = self
 
     @property
     def sequence(self) -> Sequence | None:
@@ -165,7 +168,16 @@ class EntryGroup:
 
     @property
     def default_entry(self) -> Entry | None:
+        """The entry new features go into (the first one unless changed)."""
+        if self._default is not None and self._default in self.entries:
+            return self._default
         return self.entries[0] if self.entries else None
+
+    @default_entry.setter
+    def default_entry(self, entry: Entry) -> None:
+        if entry not in self.entries:
+            raise ValueError("entry is not in this group")
+        self._default = entry
 
     @property
     def features(self) -> list[Feature]:

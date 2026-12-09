@@ -318,6 +318,12 @@ class FeatureCanvas(QWidget):
         # bases/codon under the pointer even on top of a feature.
         return bool(mods & (Qt.AltModifier | Qt.MetaModifier | Qt.ControlModifier))
 
+    def zoom_to_selection(self) -> None:
+        b = self.doc.selection_bounds()
+        if b:
+            span = b[1] - b[0] + 1
+            self.set_view(b[0] - span * 0.05, max(1 / 14, span * 1.1 / max(1, self.width())))
+
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
@@ -503,10 +509,7 @@ class FeatureCanvas(QWidget):
         elif k == Qt.Key_Minus:
             self.zoom(2)
         elif k == Qt.Key_Z and not e.modifiers():
-            b = self.doc.selection_bounds()  # Artemis: 'z' zooms to the selection
-            if b:
-                span = b[1] - b[0] + 1
-                self.set_view(b[0] - span * 0.05, max(1 / 14, span * 1.1 / max(1, self.width())))
+            self.zoom_to_selection()  # Artemis: 'z' zooms to the selection
         else:
             super().keyPressEvent(e)
 
@@ -520,12 +523,16 @@ class FeatureCanvas(QWidget):
             m.addAction("Delete feature", lambda: self.doc.delete_features([f]))
             m.addSeparator()
         if self.doc.selection_bounds():
+            m.addAction("Zoom to Selection", self.zoom_to_selection)
             win = self.window()
             if hasattr(win, "view_selection"):
                 m.addAction("View / extract bases of selection…", lambda: win.view_selection("bases"))
                 m.addAction("View / extract amino acids of selection…", lambda: win.view_selection("aa"))
                 m.addAction("Copy bases of selection", lambda: win.copy_selection("bases"))
                 m.addAction("Copy amino acids of selection", lambda: win.copy_selection("aa"))
+                m.addAction("View selection (EMBL format)…", win.view_selection_embl)
+                if any(f.key in ("CDS", "cds?") for f in self.doc.selected):
+                    m.addAction("Feature plots…", win.feature_plots)
                 m.addSeparator()
         a = QAction("Show stop codons", m, checkable=True, checked=self.doc.show_stop_codons)
         a.toggled.connect(lambda v: (setattr(self.doc, "show_stop_codons", v), self.doc.optionsChanged.emit()))
