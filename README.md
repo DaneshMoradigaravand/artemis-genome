@@ -27,7 +27,7 @@ Security ▸ **Open Anyway**. Artemis registers itself for .embl, .gbk, .gff3
 and .fasta files, so you can double-click those or drop them on the Dock icon.
 
 The builds are made by the `desktop-apps` workflow (PyInstaller); to build
-one yourself: `pip install . pyinstaller pillow && python packaging/make_icons.py
+one yourself: `pip install ".[gui]" pyinstaller pillow && python packaging/make_icons.py
 && pyinstaller packaging/artemis.spec` (on macOS then
 `packaging/make_dmg.sh Artemis.dmg`). On Linux with a pip install,
 `artemis install-desktop` adds Artemis to the applications menu.
