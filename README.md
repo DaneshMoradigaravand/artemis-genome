@@ -16,6 +16,31 @@ pip install artemis-genome             # library + command line only, no depende
 
 From a checkout: `pip install -e ".[gui]"` (or `".[test]"` for the test suite).
 
+### With conda
+
+The repository ships a conda recipe (`recipe/meta.yaml`, noarch, PySide6 from
+conda-forge). Build and install it locally:
+
+```bash
+conda install -c conda-forge conda-build
+conda build -c conda-forge recipe
+conda create -n artemis -c local -c conda-forge artemis-genome
+conda activate artemis
+artemis genome.embl
+```
+
+Or get a development environment with everything, installed editable:
+
+```bash
+conda env create -f environment.yml
+conda activate artemis-genome
+```
+
+The `conda` GitHub Actions workflow builds the package on Linux, macOS and
+Windows and uploads the `.conda` file as a build artifact. Publishing on
+bioconda/conda-forge needs a public repository and a tagged release; the
+recipe header explains the one-line source change for that.
+
 ## The desktop app
 
 ```bash

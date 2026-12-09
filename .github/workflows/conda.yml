@@ -1,0 +1,36 @@
+name: conda
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build:
+    name: conda build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          channels: conda-forge
+          conda-remove-defaults: "true"
+      - run: conda install -y conda-build
+      - run: conda build -c conda-forge recipe --output-folder dist-conda
+      - name: Install the built package and run it
+        run: |
+          conda create -y -n smoke -c ./dist-conda -c conda-forge artemis-genome
+          conda run -n smoke artemis info tests/data/c1215.embl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conda-package-${{ matrix.os }}
+          path: dist-conda/noarch/*.conda
+        if: matrix.os == 'ubuntu-latest'

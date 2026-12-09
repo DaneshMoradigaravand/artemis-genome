@@ -1,0 +1,73 @@
+# Conda recipe for artemis-genome.
+#
+# Local build from this checkout:
+#     conda install -c conda-forge conda-build
+#     conda build -c conda-forge recipe
+#     conda install -c conda-forge -c local artemis-genome
+#
+# For a bioconda / conda-forge submission, replace the `source:` block with the
+# release tarball, e.g.
+#     source:
+#       url: https://github.com/DaneshMoradigaravand/artemis-genome/archive/refs/tags/v{{ version }}.tar.gz
+#       sha256: <sha256 of that tarball>
+# (the repository must be public for the build farms to download it).
+
+{% set name = "artemis-genome" %}
+{% set version = "0.1.0" %}
+{% set python_min = python_min | default("3.10") %}
+
+package:
+  name: {{ name }}
+  version: {{ version }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  noarch: python
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
+  entry_points:
+    - artemis = artemis_genome.cli:main
+    - artemis-gui = artemis_genome.gui:run
+
+requirements:
+  host:
+    - python {{ python_min }}
+    - pip
+    - hatchling >=1.24
+  run:
+    - python >={{ python_min }}
+    - pyside6 >=6.5
+
+test:
+  requires:
+    - python {{ python_min }}
+    - pip
+  imports:
+    - artemis_genome
+    - artemis_genome.io
+  source_files:
+    - tests/data/c1215.embl
+  commands:
+    - pip check
+    - artemis --version
+    - artemis --help
+    - artemis info tests/data/c1215.embl
+
+about:
+  home: https://github.com/DaneshMoradigaravand/artemis-genome
+  license: GPL-3.0-or-later
+  license_family: GPL3
+  license_file: LICENSE
+  summary: Artemis genome browser and annotation tool, reimplemented in Python with a Qt desktop app
+  description: |
+    A Python reimplementation of Artemis, the genome browser and annotation
+    tool from the Wellcome Sanger Institute. Reads and writes EMBL, GenBank,
+    GFF3 and FASTA, shows six-frame translations, stop codons and GC plots,
+    and edits annotation in a PySide6 desktop app.
+  dev_url: https://github.com/DaneshMoradigaravand/artemis-genome
+
+extra:
+  recipe-maintainers:
+    - DaneshMoradigaravand
