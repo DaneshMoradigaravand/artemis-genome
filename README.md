@@ -87,10 +87,25 @@ The window follows the classic Artemis layout:
   lines. Zoomed in, bases and six-frame amino acids are drawn
   ([example](docs/base-view.png)).
 * **Feature list** with a filter box; selection is shared by every view.
-* **Feature editor** (double-click a feature): key, location and qualifiers
+* **Feature editor** (Option/Alt-double-click a feature, or Ctrl+E): key, location and qualifiers
   in EMBL syntax, with validation and a button to recompute `/translation`.
 * **Navigator** (Ctrl+G): go to a base, a feature name or qualifier text,
   a base pattern (both strands) or an amino acid string (six frames).
+* **Mouse and keys, as in Artemis**:
+  * Click a frame line to select the codon under the pointer, or a DNA line
+    to select one base. Shift-click extends the selection; dragging selects a
+    codon-aligned range.
+  * Option (Alt) or Control-click inside a CDS selects the codon there
+    instead of the feature. The yellow selection line above the displays (and
+    the hover tooltip) shows the codon, its amino acid, and its position in
+    the CDS, e.g. `codon 4 (W) of 290 in CDS SPBC1215.01`.
+  * Clicking an exon of a joined feature selects that exon ("exon no. 2").
+    Dragging the end base of a selected feature's exon moves that end.
+  * Double-click selects and centres a feature. Option-double-click edits it,
+    or, on empty frame-line space, selects the open reading frame there.
+  * Press `Z` to zoom to the selection. Source features are hidden unless you
+    turn on View ▸ Show source features. The entry bar has a checkbox to
+    show or hide each entry.
 * **Extract the selection**: drag along a DNA line to select bases (on the
   reverse line you get the reverse complement), or click features. Then
   Edit ▸ Copy bases (Ctrl+C) / Copy amino acids (Ctrl+Shift+C), View ▸

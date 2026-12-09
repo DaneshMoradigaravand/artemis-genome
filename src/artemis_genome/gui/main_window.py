@@ -8,7 +8,7 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressDialog, QSplitter,
+    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressDialog, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -60,6 +60,17 @@ class MainWindow(QMainWindow):
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(2)
+        # Artemis's entry bar (one checkbox per entry) and selection line.
+        self.entry_bar = QWidget()
+        self._entry_layout = QHBoxLayout(self.entry_bar)
+        self._entry_layout.setContentsMargins(4, 0, 4, 0)
+        self._entry_boxes: dict[int, QCheckBox] = {}
+        self._entry_layout.addStretch(1)
+        self.selection_info = QLabel()
+        self.selection_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.selection_info.setStyleSheet("QLabel { background: #ffffd0; padding: 2px 4px; }")
+        tl.addWidget(self.entry_bar)
+        tl.addWidget(self.selection_info)
         tl.addWidget(self.plot)
         tl.addWidget(self.overview, 1)
         self.tracks = TrackPanel(d, self.detail.canvas)
@@ -77,6 +88,9 @@ class MainWindow(QMainWindow):
         d.gotoRequested.connect(self._goto)
         d.selectionChanged.connect(self._status)
         d.featuresChanged.connect(self._update_title)
+        d.featuresChanged.connect(self._sync_entry_bar)
+        d.featuresChanged.connect(self._status)
+        self._sync_entry_bar()
         self.overview.canvas.show_all()
         self.detail.canvas.set_view(1, 1 / 9)
         self._sync_table_menu()
@@ -126,6 +140,7 @@ class MainWindow(QMainWindow):
         self.a_stops = self._act(m, "Show stop codons", self._toggle("show_stop_codons"), checkable=True, checked=True)
         self.a_starts = self._act(m, "Show start codons", self._toggle("show_start_codons"), checkable=True)
         self.a_labels = self._act(m, "Show feature labels", self._toggle("show_labels"), checkable=True, checked=True)
+        self.a_source = self._act(m, "Show source features", self._toggle("show_source_features"), checkable=True)
         self.table_menu = m.addMenu("Genetic code")
         self._table_group = QActionGroup(self)
         for tid, name in available_codes().items():
@@ -187,10 +202,26 @@ class MainWindow(QMainWindow):
         path = os.path.basename(e.path) if e and e.path else ""
         self.setWindowTitle(f"{star}{self.doc.title} ({path}) - Artemis {__version__}")
 
+    def _sync_entry_bar(self):
+        d = self.doc
+        if d is None:
+            return
+        for e in d.group.entries:
+            if id(e) in self._entry_boxes:
+                continue
+            name = e.name if getattr(e, "name", None) else (os.path.basename(e.path) if e.path else "entry")
+            cb = QCheckBox(name)
+            cb.setChecked(id(e) not in d.hidden_entries)
+            cb.setToolTip("Show or hide this entry's features")
+            cb.toggled.connect(lambda on, e=e: self.doc.set_entry_visible(e, on))
+            self._entry_layout.insertWidget(self._entry_layout.count() - 1, cb)
+            self._entry_boxes[id(e)] = cb
+
     def _status(self):
         d = self.doc
         if d is None:
             return
+        self.selection_info.setText(d.selection_text())
         msg = f"{d.length:,} bases, {len(d.group.features):,} features, genetic code {d.translation_table}"
         if d.selected:
             f = d.selected[0]
@@ -204,6 +235,9 @@ class MainWindow(QMainWindow):
             a, b = d.selected_range
             gc = d.sequence.gc_content(a, b) * 100
             msg = f"Selected bases {a:,}..{b:,} ({b - a + 1:,} bp, GC {gc:.1f}%)"
+            ctx = d.codon_context(a, b, d.selected_strand)
+            if ctx:
+                msg += "  " + "; ".join(ctx)
         self.statusBar().showMessage(msg)
 
     def _goto(self, start, end):

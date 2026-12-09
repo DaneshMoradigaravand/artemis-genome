@@ -197,3 +197,84 @@ def test_app_icon_and_smoke(monkeypatch, capsys, data):
         assert main(["install-desktop"]) == 0
         assert os.path.exists(os.path.join(d, "applications", "artemis-genome.desktop"))
         assert os.path.exists(os.path.join(d, "icons/hicolor/scalable/apps/artemis-genome.svg"))
+
+
+def _at(c, base, lane):
+    from PySide6.QtCore import QPoint
+
+    return QPoint(int(c.x_of(base) + 2), c.lane_rect(lane).center().y())
+
+
+def test_click_frame_line_selects_codon(window, qtbot):
+    from PySide6.QtCore import Qt
+
+    c, d = window.detail.canvas, window.doc
+    c.set_view(100, 1 / 10)
+    qtbot.mouseClick(c, Qt.LeftButton, pos=_at(c, 120, "+1"))
+    assert d.selected_range == (118, 120) and d.selected_strand == 1
+    assert "codon" in window.selection_info.text()
+    qtbot.mouseClick(c, Qt.LeftButton, pos=_at(c, 120, "-1"))
+    assert d.selected_range == (119, 121) and d.selected_strand == -1  # (n - 121) % 3 == 0
+    assert "complement(119..121)" in window.selection_info.text()
+    qtbot.mouseClick(c, Qt.LeftButton, Qt.ShiftModifier, pos=_at(c, 130, "-1"))
+    assert d.selected_range == (119, 130)
+    qtbot.mouseClick(c, Qt.LeftButton, pos=_at(c, 120, "fwd"))
+    assert d.selected_range == (120, 120)
+
+
+def test_option_click_in_cds_shows_amino_acid_position(window, qtbot):
+    from PySide6.QtCore import Qt
+
+    c, d = window.detail.canvas, window.doc
+    c.set_view(1490, 1 / 10)
+    f = d.group.default_entry.get("SPBC1215.01")
+    for mod in (Qt.AltModifier, Qt.MetaModifier, Qt.ControlModifier):
+        qtbot.mouseClick(c, Qt.LeftButton, mod, pos=_at(c, 1511, "+1"))
+        assert d.selected_range == (1510, 1512) and not d.selected
+        assert f"codon 4 ({f.translate()[3]})" in window.selection_info.text()
+        assert "SPBC1215.01" in window.statusBar().currentMessage()
+    assert "codon 4" in c.hover_text(c.x_of(1511) + 2, c.lane_rect("+1").center().y())
+
+
+def test_click_exon_selects_segment(window, qtbot):
+    from PySide6.QtCore import Qt
+    from artemis_genome.layout import segment_lanes
+
+    c, d = window.detail.canvas, window.doc
+    f = d.group.default_entry.get("SPBC1215.01")
+    lane = segment_lanes(f, d.length, True)[1][1]
+    c.set_view(1990, 1 / 10)
+    qtbot.mouseClick(c, Qt.LeftButton, pos=_at(c, 2000, lane))
+    assert d.selected == [f] and d.selected_segments[id(f)] == {1}
+    assert "exon no. 2" in window.selection_info.text()
+    c.grab()
+    # dragging the end of a selected exon moves it (Artemis direct edit)
+    c.set_view(2440, 1 / 10)
+    qtbot.mousePress(c, Qt.LeftButton, pos=_at(c, 2456, lane))
+    qtbot.mouseMove(c, _at(c, 2450, lane))
+    qtbot.mouseRelease(c, Qt.LeftButton, pos=_at(c, 2450, lane))
+    assert f.location.segments[1].end == 2450 and d.modified
+
+
+def test_z_zooms_and_option_double_click_orf(window, qtbot):
+    from PySide6.QtCore import Qt
+
+    c, d = window.detail.canvas, window.doc
+    d.select_range(3000, 3600)
+    c.setFocus()
+    qtbot.keyClick(c, Qt.Key_Z)
+    assert c.start <= 3000 and c.end >= 3600 and c.end - c.start < 1000
+    c.set_view(100, 1 / 10)
+    qtbot.mouseDClick(c, Qt.LeftButton, Qt.AltModifier, pos=_at(c, 140, "+2"))
+    a, b = d.selected_range
+    assert a <= 140 <= b and (b - a + 1) % 3 == 0 and d.selected_strand == 1
+
+
+def test_source_and_entry_visibility(window):
+    d = window.doc
+    assert not any(f.key == "source" for f in d.features_in(1, 100))
+    window.a_source.trigger()
+    assert any(f.key == "source" for f in d.features_in(1, 100))
+    box = next(iter(window._entry_boxes.values()))
+    box.setChecked(False)
+    assert d.features_in(1, d.length) == []

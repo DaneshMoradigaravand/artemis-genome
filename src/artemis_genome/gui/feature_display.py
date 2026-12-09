@@ -32,6 +32,7 @@ class FeatureCanvas(QWidget):
 
     viewChanged = Signal()
     editRequested = Signal(object)  # Feature
+    centreRequested = Signal(int, int)  # double-click: show start..end in the other views
 
     def __init__(self, doc: Document, parent=None):
         super().__init__(parent)
@@ -203,7 +204,10 @@ class FeatureCanvas(QWidget):
                     p.setPen(QColor("black"))
                     p.drawText(box.adjusted(2, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, f.label)
             if is_sel:
-                for seg, lane in segment_lanes(f, n, self.show_frames):
+                only = self.doc.selected_segments.get(id(f))
+                for i, (seg, lane) in enumerate(segment_lanes(f, n, self.show_frames)):
+                    if only and i not in only:
+                        continue
                     if lane not in self.lanes():
                         lane = "fwd" if seg.strand >= 0 else "rev"
                     r = self.lane_rect(lane)
@@ -257,71 +261,229 @@ class FeatureCanvas(QWidget):
                 p.drawText(QRectF(self.x_of(pos - 2), r.top(), 3 * w, r.height()), Qt.AlignCenter, aa)
 
     # ---- interaction ------------------------------------------------------
-    def feature_at(self, pos: QPoint) -> Feature | None:
+    def segment_at(self, pos: QPoint) -> tuple[Feature, int] | None:
+        """The (feature, segment index) under ``pos``; the shortest wins."""
         base = self.base_at(pos.x())
         tol = max(1, int(2 * self.bpp))
         hits = []
         for f in self.doc.features_in(base - tol, base + tol):
-            for seg, lane in segment_lanes(f, self.doc.length, self.show_frames):
+            for i, (seg, lane) in enumerate(segment_lanes(f, self.doc.length, self.show_frames)):
                 if lane not in self.lanes():
                     lane = "fwd" if seg.strand >= 0 else "rev"
                 if self.lane_rect(lane).contains(pos) and seg.start - tol <= base <= seg.end + tol:
-                    hits.append(f)
-        return min(hits, key=lambda f: f.length) if hits else None
+                    hits.append((f, i))
+        return min(hits, key=lambda h: h[0].length) if hits else None
+
+    def feature_at(self, pos: QPoint) -> Feature | None:
+        hit = self.segment_at(pos)
+        return hit[0] if hit else None
+
+    def lane_at(self, y: float) -> str | None:
+        for lane in self.lanes():
+            r = self.lane_rect(lane)
+            if r.top() <= y <= r.bottom():
+                return lane
+        return None
 
     def _lane_strand(self, y: float) -> int:
         """-1 when the pointer is on the reverse DNA line or a reverse frame lane."""
-        for lane in ("rev", "-1", "-2", "-3"):
-            if lane in self.lanes() and self.lane_rect(lane).top() <= y <= self.lane_rect(lane).bottom():
-                return -1
-        return 1
+        lane = self.lane_at(y)
+        return -1 if lane in ("rev", "-1", "-2", "-3") else 1
+
+    def range_at(self, x: float, lane: str | None) -> tuple[int, int, int] | None:
+        """Bases under the pointer, as Artemis's getMarkerRangeFromPosition:
+        a whole codon on a frame line, one base on a DNA line."""
+        if lane is None or lane == "scale":
+            return None
+        n = self.doc.length
+        b = self.base_at(x)
+        if lane == "fwd":
+            return (b, b, 1)
+        if lane == "rev":
+            return (b, b, -1)
+        k = int(lane[1]) - 1
+        if lane[0] == "+":
+            p0 = b - ((b - 1 - k) % 3)
+            if p0 < 1 or p0 + 2 > n:
+                return None
+            return (p0, p0 + 2, 1)
+        q = b + ((n - k - b) % 3)
+        if q - 2 < 1 or q > n:
+            return None
+        return (q - 2, q, -1)
+
+    @staticmethod
+    def _codon_modifier(mods) -> bool:
+        # Option (Alt) or Control (Meta on macOS, Ctrl elsewhere) clicks pick the
+        # bases/codon under the pointer even on top of a feature.
+        return bool(mods & (Qt.AltModifier | Qt.MetaModifier | Qt.ControlModifier))
 
     def mousePressEvent(self, e):
-        # A press only records where it started: dragging selects bases (even
-        # across a feature such as 'source'), a click without dragging selects
-        # the feature under the pointer.
         if e.button() != Qt.LeftButton:
             return
+        self.setFocus()
         pos = e.position()
-        self._press = (pos.x(), pos.y(), self.feature_at(pos.toPoint()), e.modifiers())
-        self._drag_from = self.base_at(pos.x())
+        mods = e.modifiers()
+        lane = self.lane_at(pos.y())
+        hit = None if self._codon_modifier(mods) else self.segment_at(pos.toPoint())
+        self._press = (pos.x(), pos.y(), lane, mods)
         self._dragging = False
+        self._resize = None
+        self._anchor = None
+        if hit is not None:
+            f, idx = hit
+            # Direct editing: pressing on the end base of a segment of a
+            # selected feature and dragging moves that end (Artemis direct_edit).
+            if f in self.doc.selected and f.entry is not None:
+                seg = f.location.segments[idx]
+                base = self.base_at(pos.x())
+                grab = max(1, int(3 * self.bpp))
+                if abs(base - seg.start) <= grab and seg.length > 1:
+                    self._resize = (f, idx, "start")
+                elif abs(base - seg.end) <= grab and seg.length > 1:
+                    self._resize = (f, idx, "end")
+            if self._resize is None:
+                multi = len(f.location.segments) > 1
+                if mods & Qt.ShiftModifier:
+                    if self.doc.selected_range is None:
+                        self.doc.toggle(f, idx if multi else None)
+                elif not (f in self.doc.selected and (not multi or idx in self.doc.selected_segments.get(id(f), ()))):
+                    self.doc.select([f], segments={id(f): {idx}} if multi else None)
+            self._hit = hit
+            return
+        self._hit = None
+        r = self.range_at(pos.x(), lane)
+        if r is None:
+            if not (mods & Qt.ShiftModifier):
+                self.doc.clear_selection()
+            return
+        old = self.doc.selected_range
+        if mods & Qt.ShiftModifier:
+            if self.doc.selected:
+                return  # Artemis: shift-click on nothing keeps a feature selection
+            if old is not None and self.doc.selected_strand == r[2]:
+                r = (min(old[0], r[0]), max(old[1], r[1]), r[2])
+        self._anchor = r
+        self.doc.select_range(r[0], r[1], r[2])
 
     def mouseMoveEvent(self, e):
         press = getattr(self, "_press", None)
+        pos = e.position()
         if press is not None and e.buttons() & Qt.LeftButton:
-            if not self._dragging and abs(e.position().x() - press[0]) >= 4:
+            if not self._dragging and abs(pos.x() - press[0]) >= 3:
                 self._dragging = True
-            if self._dragging:
-                self.doc.select_range(self._drag_from, self.base_at(e.position().x()), self._lane_strand(press[1]))
+            if not self._dragging:
+                return
+            if self._resize is not None:
+                self._drag_resize(self.base_at(pos.x()))
+                return
+            if self._anchor is None:  # drag that began on a feature: select bases instead
+                r0 = self.range_at(press[0], press[2]) or (self.base_at(press[0]),) * 2 + (1,)
+                self._anchor = r0
+            a = self._anchor
+            lane = press[2] if press[2] not in (None, "scale") else ("rev" if a[2] < 0 else "fwd")
+            r = self.range_at(pos.x(), lane) or (self.base_at(pos.x()),) * 2 + (a[2],)
+            self.doc.select_range(min(a[0], r[0]), max(a[1], r[1]), a[2])
+            if pos.x() < 0:
+                self.set_view(self.start - self.visible_bases() / 40)
+            elif pos.x() > self.width():
+                self.set_view(self.start + self.visible_bases() / 40)
         else:
-            f = self.feature_at(e.position().toPoint())
-            base = self.base_at(e.position().x())
-            self.setToolTip(f"{f.key} {f.label}\n{f.location}" if f else f"base {base:,}")
+            self.setToolTip(self.hover_text(pos.x(), pos.y()))
+
+    def hover_text(self, x: float, y: float) -> str:
+        f = self.feature_at(QPoint(int(x), int(y)))
+        lane = self.lane_at(y)
+        base = self.base_at(x)
+        lines = []
+        if f is not None:
+            lines.append(f"{f.key} {f.label}\n{f.location}")
+        r = self.range_at(x, lane)
+        if r and r[1] - r[0] == 2 and self.doc.sequence is not None:
+            from ..codon import get_code
+            from .document import THREE_LETTER
+
+            codon = self.doc.sequence.sub(r[0], r[1], r[2])
+            aa = get_code(self.doc.translation_table).translate_codon(codon)
+            lines.append(f"codon {codon.upper()} = {aa} ({THREE_LETTER.get(aa, '?')}) at {r[0]:,}..{r[1]:,} frame {lane}")
+            lines.extend(self.doc.codon_context(r[0], r[1], r[2]))
+        elif not lines:
+            lines.append(f"base {base:,}")
+        return "\n".join(lines)
+
+    def _drag_resize(self, base: int) -> None:
+        from dataclasses import replace
+
+        f, idx, end = self._resize
+        segs = list(f.location.segments)
+        seg = segs[idx]
+        base = max(1, min(self.doc.length, base))
+        if end == "start" and base <= seg.end:
+            segs[idx] = replace(seg, start=base)
+        elif end == "end" and base >= seg.start:
+            segs[idx] = replace(seg, end=base)
+        else:
+            return
+        f.location.segments = segs
+        self.doc.featuresChanged.emit()
 
     def mouseReleaseEvent(self, e):
-        press = getattr(self, "_press", None)
+        resize = getattr(self, "_resize", None)
+        if resize is not None and self._dragging:
+            self.doc.feature_edited(resize[0])
+            self.doc.selectionChanged.emit()
         self._press = None
-        if press is None or e.button() != Qt.LeftButton or self._dragging:
-            self._dragging = False
-            return
-        _, y, f, mods = press
-        if f is not None:
-            if mods & Qt.ShiftModifier:
-                self.doc.toggle(f)
-            else:
-                self.doc.select([f])
-        elif not (mods & Qt.ShiftModifier):
-            base = self.base_at(e.position().x())
-            if self._lane_strand(y) < 0 or self.lane_rect("fwd").top() <= y <= self.lane_rect("fwd").bottom():
-                self.doc.select_range(base, base, self._lane_strand(y))
-            else:
-                self.doc.clear_selection()
+        self._resize = None
+        self._dragging = False
 
     def mouseDoubleClickEvent(self, e):
-        f = self.feature_at(e.position().toPoint())
-        if f is not None:
-            self.editRequested.emit(f)
+        """Artemis: double-click selects and shows the feature in the other
+        views; with Option/Alt it opens the editor (on a feature) or selects
+        the open reading frame around the click (elsewhere)."""
+        pos = e.position()
+        alt = bool(e.modifiers() & (Qt.AltModifier | Qt.MetaModifier))
+        hit = self.segment_at(pos.toPoint())
+        if alt:
+            if hit is not None:
+                self.editRequested.emit(hit[0])
+                return
+            orf = self._orf_around(pos.x(), self.lane_at(pos.y()))
+            if orf:
+                self.doc.select_range(*orf)
+            return
+        if hit is not None:
+            f = hit[0]
+            if f not in self.doc.selected:
+                self.doc.select([f])
+            self.doc.goto(f.start, f.end)
+
+    def _orf_around(self, x: float, lane: str | None):
+        r = self.range_at(x, lane)
+        if r is None or lane in ("fwd", "rev", "scale"):
+            return None
+        from ..codon import get_code
+
+        code = get_code(self.doc.translation_table)
+        seq = self.doc.sequence
+        n = len(seq)
+        a, b, strand = r
+        step = 3 * strand
+        def codon_at(first):  # first base in reading direction
+            return seq.sub(first, first + 2) if strand > 0 else seq.sub(first - 2, first, -1)
+        first = a if strand > 0 else b
+        if code.is_stop(codon_at(first)):
+            return None
+        lo = first
+        while 1 <= lo - step <= n and 1 <= lo - step + 2 * strand <= n and not code.is_stop(codon_at(lo - step)):
+            lo -= step
+        hi = first
+        while 1 <= hi + step <= n and 1 <= hi + step + 2 * strand <= n:
+            hi += step
+            if code.is_stop(codon_at(hi)):
+                break
+        if strand > 0:
+            return (lo, min(n, hi + 2), 1)
+        return (max(1, hi - 2), lo, -1)
 
     def wheelEvent(self, e):
         delta = e.angleDelta().y() or e.angleDelta().x()
@@ -340,6 +502,11 @@ class FeatureCanvas(QWidget):
             self.zoom(0.5)
         elif k == Qt.Key_Minus:
             self.zoom(2)
+        elif k == Qt.Key_Z and not e.modifiers():
+            b = self.doc.selection_bounds()  # Artemis: 'z' zooms to the selection
+            if b:
+                span = b[1] - b[0] + 1
+                self.set_view(b[0] - span * 0.05, max(1 / 14, span * 1.1 / max(1, self.width())))
         else:
             super().keyPressEvent(e)
 
