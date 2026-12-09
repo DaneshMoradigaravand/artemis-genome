@@ -1,0 +1,101 @@
+name: desktop-apps
+# Builds the standalone desktop app with PyInstaller:
+#   macOS Apple Silicon and Intel -> Artemis-<version>-macos-<arch>.dmg
+#   Windows -> Artemis-<version>-windows-x64.zip, Linux -> Artemis-<version>-linux-x64.tar.gz
+# Every run uploads them as workflow artifacts; pushing a tag v* also
+# publishes them on a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, optional: false }
+          - { name: macos-x86_64, os: macos-15-intel, optional: true }
+          - { name: windows-x64, os: windows-latest, optional: false }
+          - { name: linux-x64, os: ubuntu-22.04, optional: false }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux Qt libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-xkb1
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install . pyinstaller pillow
+      - name: Version
+        id: v
+        run: echo "version=$(python -c 'import artemis_genome as a; print(a.__version__)')" >> "$GITHUB_OUTPUT"
+      - name: Icons
+        run: python packaging/make_icons.py
+      - name: PyInstaller
+        run: pyinstaller packaging/artemis.spec --noconfirm
+      - name: Smoke test (start the frozen app, open a file, quit)
+        env:
+          ARTEMIS_SMOKE_TEST: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then exe=dist/Artemis.app/Contents/MacOS/Artemis
+          elif [ "$RUNNER_OS" = "Windows" ]; then exe=dist/Artemis/Artemis.exe
+          else exe=dist/Artemis/Artemis; fi
+          "$exe" tests/data/c1215.embl | tee smoke.txt
+          grep -q "ARTEMIS OK" smoke.txt
+      - name: Package (macOS .dmg)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep --sign - dist/Artemis.app
+          packaging/make_dmg.sh "Artemis-${{ steps.v.outputs.version }}-${{ matrix.name }}.dmg"
+      - name: Package (Windows .zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/Artemis -DestinationPath "Artemis-${{ steps.v.outputs.version }}-${{ matrix.name }}.zip"
+      - name: Package (Linux .tar.gz)
+        if: runner.os == 'Linux'
+        run: |
+          cp packaging/artemis.desktop packaging/icons/artemis-512.png dist/Artemis/
+          tar -C dist -czf "Artemis-${{ steps.v.outputs.version }}-${{ matrix.name }}.tar.gz" Artemis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Artemis-${{ matrix.name }}
+          path: |
+            Artemis-*.dmg
+            Artemis-*.zip
+            Artemis-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la assets
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "Artemis $GITHUB_REF_NAME" \
+            --notes "Desktop builds of artemis-genome $GITHUB_REF_NAME. macOS: open the .dmg and drag Artemis to Applications. The app is not notarized by Apple, so the first time right-click Artemis > Open (or System Settings > Privacy & Security > Open Anyway)." \
+            || gh release upload "$GITHUB_REF_NAME" assets/* --clobber --repo "$GITHUB_REPOSITORY"

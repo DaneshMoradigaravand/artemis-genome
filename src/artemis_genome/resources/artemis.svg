@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f2a4a"/>
+      <stop offset="1" stop-color="#14506b"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe08a"/>
+      <stop offset="1" stop-color="#f2a93b"/>
+    </linearGradient>
+    <mask id="crescent">
+      <rect x="0" y="0" width="1024" height="1024" fill="black"/>
+      <circle cx="700" cy="250" r="140" fill="white"/>
+      <circle cx="760" cy="205" r="128" fill="black"/>
+    </mask>
+    <clipPath id="tile"><rect x="64" y="64" width="896" height="896" rx="200"/></clipPath>
+  </defs>
+  <g transform="translate(512 512) scale(0.92) translate(-512 -512)">
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <!-- crescent moon -->
+    <rect x="500" y="80" width="400" height="360" fill="url(#moon)" mask="url(#crescent)"/>
+    <g fill="#ffffff" fill-opacity="0.8">
+      <circle cx="230" cy="190" r="9"/><circle cx="360" cy="140" r="6"/><circle cx="300" cy="290" r="7"/>
+      <circle cx="850" cy="370" r="6"/><circle cx="470" cy="230" r="5"/>
+    </g>
+    <!-- three forward and three reverse reading-frame lanes -->
+    <g fill="#ffffff" fill-opacity="0.13">
+      <rect x="64" y="430" width="896" height="44"/>
+      <rect x="64" y="486" width="896" height="44"/>
+      <rect x="64" y="736" width="896" height="44"/>
+      <rect x="64" y="792" width="896" height="44"/>
+    </g>
+    <!-- DNA double strand -->
+    <rect x="64" y="572" width="896" height="34" fill="#e8eef3"/>
+    <rect x="64" y="652" width="896" height="34" fill="#e8eef3"/>
+    <g fill="#0f2a4a">
+      <rect x="140" y="606" width="14" height="46"/><rect x="230" y="606" width="14" height="46"/>
+      <rect x="320" y="606" width="14" height="46"/><rect x="410" y="606" width="14" height="46"/>
+      <rect x="500" y="606" width="14" height="46"/><rect x="590" y="606" width="14" height="46"/>
+      <rect x="680" y="606" width="14" height="46"/><rect x="770" y="606" width="14" height="46"/>
+      <rect x="860" y="606" width="14" height="46"/>
+    </g>
+    <!-- genes in their reading frames -->
+    <rect x="150" y="434" width="330" height="36" rx="8" fill="#3fd0e0"/>
+    <rect x="560" y="490" width="300" height="36" rx="8" fill="#f5d33b"/>
+    <rect x="300" y="740" width="260" height="36" rx="8" fill="#ef5b5b"/>
+    <rect x="640" y="796" width="220" height="36" rx="8" fill="#3fd0e0"/>
+    <!-- stop codons -->
+    <g fill="#071a2e">
+      <rect x="112" y="434" width="10" height="36"/><rect x="510" y="434" width="10" height="36"/>
+      <rect x="880" y="434" width="10" height="36"/><rect x="520" y="490" width="10" height="36"/>
+      <rect x="250" y="740" width="10" height="36"/><rect x="590" y="740" width="10" height="36"/>
+      <rect x="600" y="796" width="10" height="36"/><rect x="180" y="796" width="10" height="36"/>
+    </g>
+  </g>
+  </g>
+</svg>

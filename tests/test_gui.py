@@ -181,3 +181,19 @@ def test_sequence_viewer(window, qtbot):
     assert v.text.toPlainText().startswith(">SPBC1215.01") and "aa" in v.info.text()
     v.bases.setChecked(True)
     assert "GC" in v.info.text()
+
+
+def test_app_icon_and_smoke(monkeypatch, capsys, data):
+    from artemis_genome.gui.main_window import app_icon
+
+    assert not app_icon().isNull()
+    from artemis_genome.cli import main
+
+    import os
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        monkeypatch.setenv("XDG_DATA_HOME", d)
+        assert main(["install-desktop"]) == 0
+        assert os.path.exists(os.path.join(d, "applications", "artemis-genome.desktop"))
+        assert os.path.exists(os.path.join(d, "icons/hicolor/scalable/apps/artemis-genome.svg"))

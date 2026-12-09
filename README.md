@@ -1,3 +1,5 @@
+<img src="src/artemis_genome/resources/artemis.svg" width="96" align="right" alt="Artemis icon">
+
 # artemis-genome
 
 A Python reimplementation of **Artemis**, the genome browser and annotation
@@ -7,7 +9,31 @@ packaged as a pip-installable library with a Qt desktop app.
 
 ![Artemis main window](docs/screenshot.png)
 
-## Install
+## Download the desktop app
+
+Ready-to-run builds are attached to each
+[GitHub Release](https://github.com/DaneshMoradigaravand/artemis-genome/releases):
+
+| Platform | File |
+|---|---|
+| macOS, Apple Silicon (M1-M4) | `Artemis-<version>-macos-arm64.dmg` |
+| macOS, Intel | `Artemis-<version>-macos-x86_64.dmg` |
+| Windows 10/11 | `Artemis-<version>-windows-x64.zip` (run `Artemis\Artemis.exe`) |
+| Linux x86-64 | `Artemis-<version>-linux-x64.tar.gz` (run `Artemis/Artemis`) |
+
+On macOS open the .dmg and drag **Artemis** onto **Applications**. The app is
+not notarized by Apple yet, so the first time you open it right-click (or
+Ctrl-click) Artemis ▸ **Open** ▸ **Open**, or use System Settings ▸ Privacy &
+Security ▸ **Open Anyway**. Artemis registers itself for .embl, .gbk, .gff3
+and .fasta files, so you can double-click those or drop them on the Dock icon.
+
+The builds are made by the `desktop-apps` workflow (PyInstaller); to build
+one yourself: `pip install . pyinstaller pillow && python packaging/make_icons.py
+&& pyinstaller packaging/artemis.spec` (on macOS then
+`packaging/make_dmg.sh Artemis.dmg`). On Linux with a pip install,
+`artemis install-desktop` adds Artemis to the applications menu.
+
+## Install as a Python package
 
 ```bash
 pip install "artemis-genome[gui]"      # library + desktop app (PySide6)
@@ -160,7 +186,7 @@ entry_features = hits_to_features(hits, side="subject")
 
 ## Status
 
-Version 0.3 covers the core of Artemis (file formats, feature model, the
+Version 0.4 covers the core of Artemis (file formats, feature model, the
 browsing/annotation window), BamView-style read and VCF tracks, and running
 BLAST. Not yet ported: ACT (comparison view), CRAM and BCF, DNAPlotter, Chado
 database access, other external programs, undo, and indexed FASTA/GFF for

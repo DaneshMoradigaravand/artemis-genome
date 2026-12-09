@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Artemis
+GenericName=Genome browser and annotation tool
+Comment=Browse and annotate genome sequences
+Exec=artemis-gui %F
+Icon=artemis-genome
+Terminal=false
+Categories=Science;Biology;Education;
+MimeType=chemical/x-embl-dl-nucleotide;chemical/x-genbank;text/x-gff3;

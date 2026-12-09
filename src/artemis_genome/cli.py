@@ -9,7 +9,7 @@ import sys
 from . import __version__
 from .io import FORMATS, read, write
 
-COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc", "blast", "coverage"}
+COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc", "blast", "coverage", "install-desktop"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,8 +67,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("region", help="contig or contig:start-end")
     s.add_argument("-b", "--bins", type=int, default=100)
 
+    sub.add_parser("install-desktop", help="Linux: add Artemis to the applications menu (icon + .desktop file)")
+
     a = p.parse_args(argv)
-    return globals()[f"_cmd_{a.cmd}"](a)
+    return globals()[f"_cmd_{a.cmd.replace('-', '_')}"](a)
 
 
 def _out(path: str):
@@ -199,6 +201,27 @@ def _cmd_coverage(a) -> int:
         print("contig\tstart\tend\tmean_depth")
         for i, v in enumerate(b.coverage(ref, start, end, bins)):
             print(f"{ref}\t{start + int(i * size)}\t{start + int((i + 1) * size) - 1}\t{v:.2f}")
+    return 0
+
+
+def _cmd_install_desktop(a) -> int:
+    import os
+    import shutil
+    from importlib.resources import files
+    from pathlib import Path
+
+    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    icon_dir = data / "icons/hicolor/scalable/apps"
+    app_dir = data / "applications"
+    icon_dir.mkdir(parents=True, exist_ok=True)
+    app_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(str(files("artemis_genome") / "resources" / "artemis.svg"), icon_dir / "artemis-genome.svg")
+    exe = shutil.which("artemis-gui") or f"{sys.executable} -m artemis_genome view"
+    (app_dir / "artemis-genome.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Artemis\nGenericName=Genome browser and annotation tool\n"
+        f"Exec={exe} %F\nIcon=artemis-genome\nTerminal=false\nCategories=Science;Biology;Education;\n"
+    )
+    print(f"Installed {app_dir / 'artemis-genome.desktop'}")
     return 0
 
 

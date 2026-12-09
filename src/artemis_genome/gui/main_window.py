@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
@@ -487,11 +488,79 @@ class MainWindow(QMainWindow):
         e.accept()
 
 
+def app_icon():
+    from importlib.resources import files
+
+    from PySide6.QtGui import QIcon
+
+    res = files("artemis_genome") / "resources"
+    icon = QIcon(str(res / "artemis.svg"))
+    if icon.isNull():
+        icon = QIcon(str(res / "artemis-256.png"))
+    return icon
+
+
+class ArtemisApplication(QApplication):
+    """Handles macOS "open file" events (double-clicking an .embl/.gbk/... file
+    or dropping one on the Dock icon)."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self.windows: list[MainWindow] = []
+        self.pending: list[str] = []
+
+    def event(self, e):
+        from PySide6.QtCore import QEvent
+
+        if e.type() == QEvent.FileOpen:
+            path = e.file()
+            if path:
+                self.open_file(path)
+            return True
+        return super().event(e)
+
+    def open_file(self, path: str) -> None:
+        if not self.windows:
+            self.pending.append(path)
+            return
+        w = self.windows[-1]
+        if w.doc is None:
+            w.open_path(path)
+        elif is_track_file(path):
+            w.add_track(path)
+        else:
+            new = MainWindow()
+            new.setWindowIcon(self.windowIcon())
+            self.windows.append(new)
+            new.open_path(path)
+            new.show()
+
+
 def run(paths: list[str] | None = None) -> int:
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
+    if app is None:
+        app = ArtemisApplication(sys.argv[:1])
     app.setApplicationName("Artemis")
+    app.setApplicationDisplayName("Artemis")
+    app.setOrganizationName("artemis-genome")
+    app.setApplicationVersion(__version__)
+    app.setWindowIcon(app_icon())
     w = MainWindow()
+    if isinstance(app, ArtemisApplication):
+        app.windows.append(w)
+        app.processEvents()  # receive a FileOpen event sent at launch (macOS)
+        paths = list(paths or []) + app.pending
+        app.pending.clear()
     if paths:
         w.open_path(paths[0], *paths[1:])
     w.show()
+    if os.environ.get("ARTEMIS_SMOKE_TEST"):  # used by CI to check frozen builds start
+        from PySide6.QtCore import QTimer
+
+        def report():
+            d = w.doc
+            print(f"ARTEMIS OK {__version__} " + (f"{d.title} {d.length} bp {len(d.group.features)} features" if d else "no file"), flush=True)
+            app.quit()
+
+        QTimer.singleShot(300, report)
     return app.exec()
