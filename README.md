@@ -17,7 +17,6 @@ Ready-to-run builds are attached to each
 | Platform | File |
 |---|---|
 | macOS, Apple Silicon (M1-M4) | `Artemis-<version>-macos-arm64.dmg` |
-| macOS, Intel | `Artemis-<version>-macos-x86_64.dmg` |
 | Windows 10/11 | `Artemis-<version>-windows-x64.zip` (run `Artemis\Artemis.exe`) |
 | Linux x86-64 | `Artemis-<version>-linux-x64.tar.gz` (run `Artemis/Artemis`) |
 

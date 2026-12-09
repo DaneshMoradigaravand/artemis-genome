@@ -1,11 +1,13 @@
 name: desktop-apps
 # Builds the standalone desktop app with PyInstaller:
-#   macOS Apple Silicon and Intel -> Artemis-<version>-macos-<arch>.dmg
+#   macOS Apple Silicon -> Artemis-<version>-macos-<arch>.dmg
 #   Windows -> Artemis-<version>-windows-x64.zip, Linux -> Artemis-<version>-linux-x64.tar.gz
-# Every run uploads them as workflow artifacts; pushing a tag v* also
-# publishes them on a GitHub Release.
+# Every run uploads them as workflow artifacts. On main, the first build of
+# a new version (src/artemis_genome/__init__.py) publishes a GitHub Release
+# v<version> with the files; pushing a tag v* does the same.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
@@ -24,7 +26,6 @@ jobs:
       matrix:
         include:
           - { name: macos-arm64, os: macos-latest, optional: false }
-          - { name: macos-x86_64, os: macos-15-intel, optional: true }
           - { name: windows-x64, os: windows-latest, optional: false }
           - { name: linux-x64, os: ubuntu-22.04, optional: false }
     defaults:
@@ -83,10 +84,11 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -96,6 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la assets
-          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "Artemis $GITHUB_REF_NAME" \
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/artemis_genome/__init__.py)
+          tag="v$version"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; artifacts are on this workflow run."
+            exit 0
+          fi
+          GITHUB_REF_NAME="$tag"
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Artemis $GITHUB_REF_NAME" \
             --notes "Desktop builds of artemis-genome $GITHUB_REF_NAME. macOS: open the .dmg and drag Artemis to Applications. The app is not notarized by Apple, so the first time right-click Artemis > Open (or System Settings > Privacy & Security > Open Anyway)." \
             || gh release upload "$GITHUB_REF_NAME" assets/* --clobber --repo "$GITHUB_REPOSITORY"
