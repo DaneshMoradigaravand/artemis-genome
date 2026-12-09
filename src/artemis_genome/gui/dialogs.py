@@ -187,7 +187,7 @@ class Navigator(QDialog):
                 return
             s, e, strand = hit
             self._last = s
-            d.select_range(s, e)
+            d.select_range(s, e, strand)
             d.goto(s, e)
             self.status.setText(f"Found at {s:,}..{e:,} on the {'forward' if strand > 0 else 'reverse'} strand")
         else:
@@ -197,7 +197,7 @@ class Navigator(QDialog):
                 return
             s, e, label = hit
             self._last = s
-            d.select_range(s, e)
+            d.select_range(s, e, -1 if label.startswith("-") else 1)
             d.goto(s, e)
             self.status.setText(f"Found at {s:,}..{e:,} in frame {label}")
 
@@ -242,3 +242,91 @@ class OrfDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
+
+
+class SequenceViewer(QDialog):
+    """Shows the bases or amino acids of the selection as FASTA, with Copy and
+    Save (Artemis's View ▸ "Bases of selection" / "Amino acids of selection"
+    and File ▸ Write)."""
+
+    def __init__(self, doc: Document, kind: str = "bases", parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QButtonGroup
+
+        self.doc = doc
+        self.setWindowTitle("Selection sequence")
+        self.resize(720, 460)
+        self.bases = QRadioButton("Bases")
+        self.aa = QRadioButton("Amino acids")
+        grp = QButtonGroup(self)
+        grp.addButton(self.bases)
+        grp.addButton(self.aa)
+        (self.aa if kind == "aa" else self.bases).setChecked(True)
+        self.strand = QComboBox()
+        self.strand.addItems(["Forward strand", "Reverse complement"])
+        self.strand.setCurrentIndex(1 if doc.selected_strand < 0 else 0)
+        self.strand.setToolTip("Strand for a dragged base range (features always use their own strand)")
+        self.strand.setEnabled(not doc.selected and doc.selected_range is not None)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        mono = QFont("Monospace")
+        mono.setStyleHint(QFont.TypeWriter)
+        self.text.setFont(mono)
+        self.info = QLabel()
+        copy = QPushButton("Copy")
+        copy.clicked.connect(self.copy)
+        save = QPushButton("Save FASTA…")
+        save.clicked.connect(self.save)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        top = QHBoxLayout()
+        for w in (self.bases, self.aa, self.strand):
+            top.addWidget(w)
+        top.addStretch(1)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.info, 1)
+        for w in (copy, save, close):
+            bottom.addWidget(w)
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addWidget(self.text, 1)
+        lay.addLayout(bottom)
+        self.bases.toggled.connect(self.refresh)
+        self.strand.currentIndexChanged.connect(self.refresh)
+        doc.selectionChanged.connect(self.refresh)
+        self.refresh()
+
+    @property
+    def kind(self) -> str:
+        return "aa" if self.aa.isChecked() else "bases"
+
+    def records(self):
+        strand = -1 if self.strand.currentIndex() == 1 else 1
+        return self.doc.selection_records(self.kind, strand)
+
+    def refresh(self):
+        self.strand.setEnabled(not self.doc.selected and self.doc.selected_range is not None)
+        recs = self.records()
+        self.text.setPlainText(self.doc.to_fasta(recs))
+        total = sum(len(s) for _, s in recs)
+        unit = "aa" if self.kind == "aa" else "bp"
+        extra = ""
+        if self.kind == "bases" and total:
+            gc = sum(s.count("g") + s.count("c") for _, s in recs) / total * 100
+            extra = f", GC {gc:.1f}%"
+        self.info.setText(f"{len(recs)} sequence(s), {total:,} {unit}{extra}" if recs else "Nothing selected")
+
+    def copy(self):
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self.text.toPlainText())
+        self.info.setText(self.info.text() + "  (copied)")
+
+    def save(self):
+        from PySide6.QtWidgets import QFileDialog
+
+        default = "selection_aa.fasta" if self.kind == "aa" else "selection.fasta"
+        path, _ = QFileDialog.getSaveFileName(self, "Save FASTA", default, "FASTA (*.fasta *.fa *.faa *.fna);;All files (*)")
+        if path:
+            with open(path, "w") as fh:
+                fh.write(self.text.toPlainText())

@@ -17,7 +17,7 @@ from ..entry import Entry, EntryGroup
 from ..feature import Feature
 from ..io import ParseError, load, read, write
 from ..location import Location
-from .dialogs import FeatureEditor, Navigator, OrfDialog
+from .dialogs import FeatureEditor, Navigator, OrfDialog, SequenceViewer
 from .document import Document
 from .feature_display import FeatureDisplay
 from .feature_list import FeatureList
@@ -93,12 +93,18 @@ class MainWindow(QMainWindow):
         self._act(m, "&Save default entry", self.save, QKeySequence.Save)
         self._act(m, "Save entry &as…", self.save_as, QKeySequence.SaveAs)
         m.addSeparator()
-        self._act(m, "Write selected bases as FASTA…", self.write_selected_bases)
-        self._act(m, "Write selected features' amino acids as FASTA…", self.write_selected_proteins)
+        w = m.addMenu("&Write")
+        self._act(w, "Bases of selection (FASTA)…", lambda: self.write_selection("bases"))
+        self._act(w, "Amino acids of selection (FASTA)…", lambda: self.write_selection("aa"))
+        self._act(w, "Upstream bases of selection…", lambda: self.write_flank(upstream=True))
+        self._act(w, "Downstream bases of selection…", lambda: self.write_flank(upstream=False))
         m.addSeparator()
         self._act(m, "&Quit", self.close, QKeySequence.Quit)
 
         m = mb.addMenu("&Edit")
+        self._act(m, "&Copy bases of selection", lambda: self.copy_selection("bases"), QKeySequence.Copy)
+        self._act(m, "Copy &amino acids of selection", lambda: self.copy_selection("aa"), "Ctrl+Shift+C")
+        m.addSeparator()
         self._act(m, "&Edit selected feature…", lambda: self.doc and self.doc.selected and self.edit_feature(self.doc.selected[0]), "Ctrl+E")
         self._act(m, "&Delete selected features", self.delete_selected, QKeySequence.Delete)
         self._act(m, "Reverse and complement selected features", self.flip_selected)
@@ -110,6 +116,9 @@ class MainWindow(QMainWindow):
         self._act(m, "Mark &open reading frames…", self.mark_orfs)
 
         m = mb.addMenu("&View")
+        self._act(m, "&Bases of selection…", lambda: self.view_selection("bases"), "Ctrl+Shift+B")
+        self._act(m, "&Amino acids of selection…", lambda: self.view_selection("aa"), "Ctrl+Shift+A")
+        m.addSeparator()
         self._act(m, "Zoom overview to whole sequence", lambda: self.doc and self.overview.canvas.show_all())
         self._act(m, "Zoom base view to bases", lambda: self.doc and self.detail.canvas.set_view(self.detail.canvas.start, 1 / 9))
         m.addSeparator()
@@ -351,30 +360,49 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Save failed", str(err))
         self._update_title()
 
-    def write_selected_bases(self):
-        d = self.doc
-        if d is None or not (b := d.selection_bounds()):
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Write bases", "selection.fasta", "FASTA (*.fasta *.fa)")
-        if not path:
-            return
-        if d.selected:
-            entries = [Entry(f.label, [], f.bases()) for f in d.selected]
-        else:
-            entries = [Entry(f"{d.title}:{b[0]}-{b[1]}", [], d.sequence.sub(*b))]
-        write(entries, path, "fasta")
+    def _need_selection(self) -> bool:
+        if self.doc is None or not self.doc.selection_bounds():
+            QMessageBox.information(self, "Nothing selected", "Select features (click) or bases (drag along the DNA lines) first.")
+            return False
+        return True
 
-    def write_selected_proteins(self):
-        d = self.doc
-        if d is None or not d.selected:
+    def view_selection(self, kind: str = "bases"):
+        if not self._need_selection():
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Write amino acids", "proteins.fasta", "FASTA (*.fasta *.fa)")
-        if not path:
-            return
+        dlg = SequenceViewer(self.doc, kind, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
+
+    def copy_selection(self, kind: str = "bases") -> str:
+        if not self._need_selection():
+            return ""
+        recs = self.doc.selection_records(kind)
+        # one sequence: copy bare sequence; several: FASTA
+        text = recs[0][1] if len(recs) == 1 else self.doc.to_fasta(recs)
+        QApplication.clipboard().setText(text)
+        self.statusBar().showMessage(f"Copied {sum(len(s) for _, s in recs):,} {'aa' if kind == 'aa' else 'bases'} to the clipboard", 5000)
+        return text
+
+    def write_selection(self, kind: str = "bases", path: str | None = None, flank: tuple[int, int] = (0, 0)) -> str | None:
+        if not self._need_selection():
+            return None
+        recs = self.doc.selection_records(kind, flank=flank)
+        if path is None:
+            default = "selection_aa.fasta" if kind == "aa" else "selection.fasta"
+            path, _ = QFileDialog.getSaveFileName(self, "Write FASTA", default, "FASTA (*.fasta *.fa *.faa *.fna);;All files (*)")
+            if not path:
+                return None
         with open(path, "w") as fh:
-            for f in d.selected:
-                prot = f.translate()
-                fh.write(f">{f.label}\n" + "\n".join(prot[i : i + 60] for i in range(0, len(prot), 60)) + "\n")
+            fh.write(self.doc.to_fasta(recs))
+        self.statusBar().showMessage(f"Wrote {len(recs)} sequence(s) to {path}", 5000)
+        return path
+
+    def write_flank(self, upstream: bool):
+        if not self._need_selection():
+            return
+        n, ok = QInputDialog.getInt(self, "Upstream bases" if upstream else "Downstream bases", "Number of bases:", 200, 1, 1_000_000)
+        if ok:
+            self.write_selection("bases", flank=(n, 0) if upstream else (0, n))
 
     # ---- editing actions --------------------------------------------------------
     def edit_feature(self, feature: Feature):

@@ -122,3 +122,62 @@ def test_blast_dialog_prepares_jobs(window, monkeypatch):
     hits = job.wait()
     entry = add_hits_entry(d, hits, info)
     assert entry in d.group.entries and any(f.start >= 1501 and f.end <= 2456 for f in entry.features)
+
+
+def test_selection_extraction(window, tmp_path):
+    from artemis_genome.sequence import reverse_complement, translate
+
+    d = window.doc
+    seq = d.sequence
+    cds = d.group.default_entry.get("SPBC1215.02c")
+    d.select([cds])
+    (name, bases), = d.selection_records("bases")
+    assert bases == cds.bases() and "SPBC1215.02c" in name
+    assert d.selection_records("aa")[0][1] == cds.translate()
+    (_, up), = d.selection_records(flank=(10, 0))  # reverse-strand CDS: upstream is to the right
+    assert up == seq.sub(cds.end + 1, cds.end + 10, -1)
+    d.select_range(101, 130, -1)
+    (_, rc), = d.selection_records()
+    assert rc == reverse_complement(seq.sub(101, 130))
+    assert d.selection_records(strand=1)[0][1] == seq.sub(101, 130)
+    assert d.selection_records("aa")[0][1] == translate(rc, d.translation_table)
+    assert window.copy_selection("bases") == rc
+    from PySide6.QtWidgets import QApplication
+    assert QApplication.clipboard().text() == rc
+    out = window.write_selection("aa", str(tmp_path / "x.faa"))
+    assert open(out).read().startswith(">")
+
+
+def test_drag_selects_bases_over_features(window, qtbot):
+    from PySide6.QtCore import QPoint, Qt
+
+    c = window.detail.canvas
+    c.set_view(100, 1 / 10)  # 'source' covers the whole forward line here
+    y = c.lane_rect("fwd").center().y()
+    qtbot.mousePress(c, Qt.LeftButton, pos=QPoint(20, y))
+    qtbot.mouseMove(c, QPoint(200, y))
+    qtbot.mouseRelease(c, Qt.LeftButton, pos=QPoint(200, y))
+    d = window.doc
+    assert d.selected_range is not None and not d.selected
+    a, b = d.selected_range
+    assert b - a > 10 and d.selected_strand == 1
+    y = c.lane_rect("rev").center().y()
+    qtbot.mousePress(c, Qt.LeftButton, pos=QPoint(20, y))
+    qtbot.mouseMove(c, QPoint(120, y))
+    qtbot.mouseRelease(c, Qt.LeftButton, pos=QPoint(120, y))
+    assert d.selected_strand == -1
+    # a click without dragging still selects the feature under the pointer
+    qtbot.mouseClick(c, Qt.LeftButton, pos=QPoint(50, window.detail.canvas.lane_rect("fwd").center().y()))
+    assert d.selected and d.selected[0].key in ("source", "misc_feature", "tRNA", "rRNA")
+
+
+def test_sequence_viewer(window, qtbot):
+    from artemis_genome.gui.dialogs import SequenceViewer
+
+    d = window.doc
+    d.select([d.group.default_entry.get("SPBC1215.01")])
+    v = SequenceViewer(d, "aa", window)
+    qtbot.addWidget(v)
+    assert v.text.toPlainText().startswith(">SPBC1215.01") and "aa" in v.info.text()
+    v.bases.setChecked(True)
+    assert "GC" in v.info.text()

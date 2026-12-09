@@ -66,6 +66,13 @@ The window follows the classic Artemis layout:
   in EMBL syntax, with validation and a button to recompute `/translation`.
 * **Navigator** (Ctrl+G): go to a base, a feature name or qualifier text,
   a base pattern (both strands) or an amino acid string (six frames).
+* **Extract the selection**: drag along a DNA line to select bases (on the
+  reverse line you get the reverse complement), or click features. Then
+  Edit ▸ Copy bases (Ctrl+C) / Copy amino acids (Ctrl+Shift+C), View ▸
+  Bases / Amino acids of selection (a FASTA window with Copy and Save), or
+  File ▸ Write ▸ bases, amino acids, upstream or downstream bases to a FASTA
+  file. Features give their spliced bases or translation; the right-click
+  menu has the same entries.
 * **Create**: new feature from a dragged base range, mark open reading frames.
 * **Edit**: delete or reverse-complement features, insert bases (features
   downstream shift, as in Artemis).
@@ -153,7 +160,7 @@ entry_features = hits_to_features(hits, side="subject")
 
 ## Status
 
-Version 0.2 covers the core of Artemis (file formats, feature model, the
+Version 0.3 covers the core of Artemis (file formats, feature model, the
 browsing/annotation window), BamView-style read and VCF tracks, and running
 BLAST. Not yet ported: ACT (comparison view), CRAM and BCF, DNAPlotter, Chado
 database access, other external programs, undo, and indexed FASTA/GFF for

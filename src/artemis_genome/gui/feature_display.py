@@ -269,31 +269,54 @@ class FeatureCanvas(QWidget):
                     hits.append(f)
         return min(hits, key=lambda f: f.length) if hits else None
 
+    def _lane_strand(self, y: float) -> int:
+        """-1 when the pointer is on the reverse DNA line or a reverse frame lane."""
+        for lane in ("rev", "-1", "-2", "-3"):
+            if lane in self.lanes() and self.lane_rect(lane).top() <= y <= self.lane_rect(lane).bottom():
+                return -1
+        return 1
+
     def mousePressEvent(self, e):
+        # A press only records where it started: dragging selects bases (even
+        # across a feature such as 'source'), a click without dragging selects
+        # the feature under the pointer.
         if e.button() != Qt.LeftButton:
             return
-        f = self.feature_at(e.position().toPoint())
-        if f is not None:
-            if e.modifiers() & Qt.ShiftModifier:
-                self.doc.toggle(f)
-            else:
-                self.doc.select([f])
-            self._drag_from = None
-        else:
-            self._drag_from = self.base_at(e.position().x())
-            if not (e.modifiers() & Qt.ShiftModifier):
-                self.doc.clear_selection()
+        pos = e.position()
+        self._press = (pos.x(), pos.y(), self.feature_at(pos.toPoint()), e.modifiers())
+        self._drag_from = self.base_at(pos.x())
+        self._dragging = False
 
     def mouseMoveEvent(self, e):
-        if self._drag_from is not None and e.buttons() & Qt.LeftButton:
-            self.doc.select_range(self._drag_from, self.base_at(e.position().x()))
+        press = getattr(self, "_press", None)
+        if press is not None and e.buttons() & Qt.LeftButton:
+            if not self._dragging and abs(e.position().x() - press[0]) >= 4:
+                self._dragging = True
+            if self._dragging:
+                self.doc.select_range(self._drag_from, self.base_at(e.position().x()), self._lane_strand(press[1]))
         else:
             f = self.feature_at(e.position().toPoint())
             base = self.base_at(e.position().x())
             self.setToolTip(f"{f.key} {f.label}\n{f.location}" if f else f"base {base:,}")
 
     def mouseReleaseEvent(self, e):
-        self._drag_from = None
+        press = getattr(self, "_press", None)
+        self._press = None
+        if press is None or e.button() != Qt.LeftButton or self._dragging:
+            self._dragging = False
+            return
+        _, y, f, mods = press
+        if f is not None:
+            if mods & Qt.ShiftModifier:
+                self.doc.toggle(f)
+            else:
+                self.doc.select([f])
+        elif not (mods & Qt.ShiftModifier):
+            base = self.base_at(e.position().x())
+            if self._lane_strand(y) < 0 or self.lane_rect("fwd").top() <= y <= self.lane_rect("fwd").bottom():
+                self.doc.select_range(base, base, self._lane_strand(y))
+            else:
+                self.doc.clear_selection()
 
     def mouseDoubleClickEvent(self, e):
         f = self.feature_at(e.position().toPoint())
@@ -329,6 +352,14 @@ class FeatureCanvas(QWidget):
             m.addAction("Edit feature…", lambda: self.editRequested.emit(f))
             m.addAction("Delete feature", lambda: self.doc.delete_features([f]))
             m.addSeparator()
+        if self.doc.selection_bounds():
+            win = self.window()
+            if hasattr(win, "view_selection"):
+                m.addAction("View / extract bases of selection…", lambda: win.view_selection("bases"))
+                m.addAction("View / extract amino acids of selection…", lambda: win.view_selection("aa"))
+                m.addAction("Copy bases of selection", lambda: win.copy_selection("bases"))
+                m.addAction("Copy amino acids of selection", lambda: win.copy_selection("aa"))
+                m.addSeparator()
         a = QAction("Show stop codons", m, checkable=True, checked=self.doc.show_stop_codons)
         a.toggled.connect(lambda v: (setattr(self.doc, "show_stop_codons", v), self.doc.optionsChanged.emit()))
         m.addAction(a)

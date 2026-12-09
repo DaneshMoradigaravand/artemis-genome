@@ -32,6 +32,7 @@ class Document(QObject):
         self.group = group
         self.selected: list[Feature] = []
         self.selected_range: tuple[int, int] | None = None
+        self.selected_strand = 1  # strand of a base-range selection (-1 when made on the reverse line)
         self.show_stop_codons = True
         self.show_start_codons = False
         self.show_labels = True
@@ -100,10 +101,11 @@ class Document(QObject):
         self.selected_range = None
         self.selectionChanged.emit()
 
-    def select_range(self, start: int, end: int) -> None:
+    def select_range(self, start: int, end: int, strand: int = 1) -> None:
         a, b = sorted((max(1, start), min(self.length, end)))
         self.selected = []
         self.selected_range = (a, b)
+        self.selected_strand = -1 if strand < 0 else 1
         self.selectionChanged.emit()
 
     def clear_selection(self) -> None:
@@ -117,6 +119,66 @@ class Document(QObject):
         if self.selected:
             return min(f.start for f in self.selected), max(f.end for f in self.selected)
         return None
+
+    def selection_records(self, kind: str = "bases", strand: int | None = None, flank: tuple[int, int] = (0, 0)) -> list[tuple[str, str]]:
+        """``(name, sequence)`` for the current selection, as Artemis's Write menu.
+
+        ``kind`` is ``bases`` or ``aa``. Features give their spliced bases (or
+        translation) in reading direction; a base range gives its bases on
+        ``strand`` (default: the strand it was selected on), translated from
+        its first base for ``aa``. ``flank=(up, down)`` writes that many bases
+        upstream/downstream of each selection instead (Artemis's "upstream /
+        downstream bases"), in reading direction.
+        """
+        from ..sequence import translate
+
+        seq = self.sequence
+        if seq is None:
+            return []
+        n = len(seq)
+        out: list[tuple[str, str]] = []
+
+        def region(name, a, b, st):
+            up, down = flank
+            if up or down:
+                if up:
+                    lo, hi = (a - up, a - 1) if st > 0 else (b + 1, b + up)
+                    tag = f"upstream {up}"
+                else:
+                    lo, hi = (b + 1, b + down) if st > 0 else (a - down, a - 1)
+                    tag = f"downstream {down}"
+                lo, hi = max(1, lo), min(n, hi)
+                return (f"{name} {tag} {lo}..{hi}{' complement' if st < 0 else ''}", seq.sub(lo, hi, st) if lo <= hi else "")
+            return None
+
+        if self.selected:
+            for f in self.selected:
+                r = region(f.label, f.start, f.end, f.strand or 1)
+                if r:
+                    out.append(r)
+                elif kind == "aa":
+                    out.append((f"{f.label} {f.key} {f.location}", f.translate()))
+                else:
+                    out.append((f"{f.label} {f.key} {f.location}", f.bases()))
+        elif self.selected_range:
+            a, b = self.selected_range
+            st = self.selected_strand if strand is None else strand
+            r = region(f"{self.title}", a, b, st)
+            if r:
+                out.append(r)
+            else:
+                bases = seq.sub(a, b, st)
+                label = f"{self.title}:{a}-{b}{' complement' if st < 0 else ''}"
+                out.append((label, translate(bases, self.translation_table) if kind == "aa" else bases))
+        return out
+
+    @staticmethod
+    def to_fasta(records: list[tuple[str, str]], width: int = 60) -> str:
+        lines = []
+        for name, s in records:
+            lines.append(f">{name}")
+            lines.extend(s[i : i + width] for i in range(0, len(s), width))
+        return "\n".join(lines) + ("\n" if lines else "")
 
     def goto(self, start: int, end: int | None = None) -> None:
         self.gotoRequested.emit(start, end if end is not None else start)
