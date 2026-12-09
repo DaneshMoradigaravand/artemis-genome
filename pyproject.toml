@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "artemis-genome"
+dynamic = ["version"]
+description = "Artemis genome browser and annotation tool, reimplemented as a Python package with a Qt desktop app"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["bioinformatics", "genome browser", "annotation", "EMBL", "GenBank", "GFF3", "Artemis"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Environment :: X11 Applications :: Qt",
+  "Operating System :: OS Independent",
+]
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5"]
+test = ["pytest>=7", "pytest-qt>=4.2", "PySide6>=6.5"]
+
+[project.scripts]
+artemis = "artemis_genome.cli:main"
+
+[project.gui-scripts]
+artemis-gui = "artemis_genome.gui:run"
+
+[project.urls]
+"Original Artemis" = "https://github.com/sanger-pathogens/Artemis"
+
+[tool.hatch.version]
+path = "src/artemis_genome/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/artemis_genome"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
