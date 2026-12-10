@@ -3,7 +3,7 @@
 import sys
 
 
-def run(paths=None) -> int:
+def run(paths=None, mode: str = "artemis") -> int:
     """Start the desktop app. With no ``paths``, files named on the command
     line are opened (so the ``artemis-gui`` launcher accepts files too)."""
     try:
@@ -12,4 +12,4 @@ def run(paths=None) -> int:
         raise SystemExit("The desktop app needs PySide6: pip install 'artemis-genome[gui]'") from e
     if paths is None:
         paths = [a for a in sys.argv[1:] if not a.startswith("-")]
-    return _run(paths)
+    return _run(paths, mode)

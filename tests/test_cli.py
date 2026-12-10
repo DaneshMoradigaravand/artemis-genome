@@ -44,3 +44,18 @@ def test_blast_cli(data, tmp_path, capsys):
     q.write_text(">p\n" + e.get("SPBC1215.01").translate() + "\n")
     assert main(["blast", str(data / "c1215.embl"), str(q)]) == 0
     assert "\tBLASTCDS\t" in capsys.readouterr().out
+
+
+def test_comparison_parsing(data, tmp_path):
+    from artemis_genome.comparison import Match, orient, parse, write
+
+    ms = parse(data / "af063097_v_b132222.crunch")
+    assert len(ms) == 199 and ms[0].score == 76 and ms[0].pid == 50.0 and (ms[0].start1, ms[0].end2) == (207, 434)
+    blast = tmp_path / "x.tsv"
+    blast.write_text("q\ts\t90.0\t100\t10\t0\t1\t100\t200\t101\t1e-20\t150\n")
+    (b,) = parse(blast)
+    assert b.is_reverse and b.score == 150 and b.pid == 90.0
+    o, swapped = orient([Match(5000, 5100, 10, 20, 1, 1)], 100, 10000)
+    assert swapped and o[0].start1 == 10
+    write(ms[:3], tmp_path / "o.crunch")
+    assert parse(tmp_path / "o.crunch") == ms[:3]

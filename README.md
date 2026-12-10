@@ -106,6 +106,34 @@ The window follows the classic Artemis layout:
   * Press `Z` to zoom to the selection. Source features are hidden unless you
     turn on View ▸ Show source features. The entry bar has a checkbox to
     show or hide each entry.
+* **Undo / redo** (Edit ▸ Undo, Cmd/Ctrl+Z; Redo, Shift+Cmd/Ctrl+Z) for
+  feature edits, deletions, new entries, copied or moved features and base
+  insertions (30 levels).
+* **ACT, the Artemis Comparison Tool** (File ▸ Open ACT comparison…, or
+  `artemis act seq1.embl seq1_v_seq2.crunch seq2.embl [comparison seq3 …]`):
+  * Genomes stacked with the matches between them: red for the same
+    orientation, blue for inverted, shaded by % identity.
+  * Comparison files can be MSPcrunch `.crunch` or BLAST tabular
+    (`-outfmt 6`). A file made the other way round is turned round
+    automatically. Leave the comparison empty and tick BLAST to make one with
+    blastn.
+  * Click a match to select the matched bases in both genomes; double-click
+    to line the genomes up on it.
+  * A score slider beside each comparison hides weaker matches. Right-click
+    for View Selected Matches, Set Score / Percent ID Cutoffs, Lock
+    Sequences, Colour reverse & forward the same, Ignore Self Matches and
+    Save Comparison File. Each genome has "Edit in Artemis".
+* **Circular plot, like DNAPlotter** (View ▸ Circular plot, or
+  `artemis dnaplotter genome.embl`):
+  * Rings for forward and reverse CDS, RNA genes and other features, plus
+    GC content and GC skew rings, tick marks with numbers, and the name and
+    length in the centre.
+  * Options ▸ Track Manager chooses each ring's feature keys, strand, colour
+    and width. Options ▸ Display as Circular Plot switches to a linear map.
+    File ▸ Read In Entry on Separate Track adds a feature file as its own
+    ring.
+  * Click a feature to select it in Artemis. Save the picture as PNG, JPEG
+    or SVG.
 * **Course-style workflows** (as in the Artemis practicals):
   * Goto menu: start and end of the selection, of the selected feature and
     of the sequence, plus *Feature base…* and *Feature amino acid…* to jump

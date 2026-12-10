@@ -213,6 +213,7 @@ def add_hits_entry(doc: Document, hits: list[BlastHit], info: dict) -> Entry:
         entry.add(f)
     entry.hit_features = feats  # in hit order, for the results table
     doc.group.add(entry)
+    doc.record_undo()
     doc.featuresChanged.emit()
     return entry
 

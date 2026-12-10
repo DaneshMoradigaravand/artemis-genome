@@ -9,7 +9,7 @@ import sys
 from . import __version__
 from .io import FORMATS, read, write
 
-COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc", "blast", "coverage", "install-desktop"}
+COMMANDS = {"view", "info", "convert", "translate", "orfs", "stops", "gc", "blast", "coverage", "install-desktop", "act", "dnaplotter"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,6 +23,12 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("view", help="open the desktop browser (default)")
     s.add_argument("files", nargs="*", help="sequence file, then optional extra feature files")
+
+    s = sub.add_parser("act", help="ACT: compare genomes (seq1 comparison seq2 [comparison seq3 ...])")
+    s.add_argument("files", nargs="*", help="sequence, comparison (crunch or BLAST tabular), sequence, ...")
+
+    s = sub.add_parser("dnaplotter", help="circular genome plot (DNAPlotter)")
+    s.add_argument("files", nargs="+", help="sequence file, then optional feature files")
 
     s = sub.add_parser("info", help="summarise entries and feature keys")
     s.add_argument("file")
@@ -83,6 +89,18 @@ def _cmd_view(a) -> int:
     from .gui import run
 
     return run(a.files)
+
+
+def _cmd_act(a) -> int:
+    from .gui import run
+
+    return run(a.files, "act")
+
+
+def _cmd_dnaplotter(a) -> int:
+    from .gui import run
+
+    return run(a.files, "dnaplotter")
 
 
 def _cmd_info(a) -> int:

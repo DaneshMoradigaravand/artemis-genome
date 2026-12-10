@@ -46,6 +46,10 @@ class Document(QObject):
         self._stops: dict[str, list[int]] | None = None
         self._starts: dict[str, list[int]] | None = None
         self._plots: dict[tuple, list[tuple[int, float]]] = {}
+        # Undo: snapshots of the entries taken after every change (Artemis Edit > Undo)
+        self.undo_limit = 30
+        self._undo: list = [self._snapshot()]
+        self._redo: list = []
 
     # ---- basic properties -------------------------------------------------
     @property
@@ -352,15 +356,85 @@ class Document(QObject):
 
     def _changed(self) -> None:
         self.modified = True
+        self.record_undo()
         self.featuresChanged.emit()
+
+    def notify_changed(self) -> None:
+        """Call after changing entries or features from outside the
+        Document (e.g. adding an entry), so the change can be undone."""
+        self._changed()
+
+    # ---- undo / redo ----------------------------------------------------------
+    def _snapshot(self):
+        return (list(self.group.entries),
+                [[f.copy() for f in e.features] for e in self.group.entries],
+                [(e, e.sequence._seq) for e in self.group.entries if e.sequence is not None],
+                self.modified)
+
+    def record_undo(self) -> None:
+        self._undo.append(self._snapshot())
+        if len(self._undo) > self.undo_limit + 1:
+            del self._undo[0]
+        self._redo.clear()
+
+    @property
+    def can_undo(self) -> bool:
+        return len(self._undo) > 1
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    def _restore(self, snap) -> None:
+        entries, feats, seqs, modified = snap
+        old_len = self.length
+        self.group.entries[:] = entries
+        for e, fs in zip(entries, feats):
+            e.group = self.group
+            e.features = []
+            for f in fs:
+                g = f.copy()
+                g.entry = e
+                e.features.append(g)
+        for e, raw in seqs:
+            e.sequence._seq = raw
+        self.selected = []
+        self.selected_segments = {}
+        self.selected_range = None
+        self.selection_note = ""
+        self.modified = modified if len(self._undo) == 1 else True
+        if self.length != old_len or any(e.sequence is not None for e, _ in seqs):
+            self._invalidate_sequence()
+            self.sequenceChanged.emit()
+        self.featuresChanged.emit()
+        self.selectionChanged.emit()
+
+    def undo(self) -> bool:
+        if not self.can_undo:
+            return False
+        self._redo.append(self._undo.pop())
+        self._restore(self._undo[-1])
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo:
+            return False
+        snap = self._redo.pop()
+        self._undo.append(snap)
+        self._restore(snap)
+        return True
 
     # ---- base editing ------------------------------------------------------
     def insert_bases(self, position: int, bases: str) -> None:
-        for e in self.group.entries:
-            if e.sequence is self.sequence:
-                e.insert_bases(position, bases)
+        seq = self.sequence
+        n = len("".join(bases.split()))
+        seq.insert(position, bases)
+        for e in self.group.entries:  # features of every entry move, not only the sequence's
+            e.shift_for_insert(position, n)
+            e.resort()
         self._invalidate_sequence()
         self.modified = True
+        self.record_undo()
         self.sequenceChanged.emit()
         self.featuresChanged.emit()
 
@@ -454,6 +528,7 @@ class Document(QObject):
     def new_entry(self, name: str = "no name") -> Entry:
         e = Entry(name, format="embl")
         self.group.add(e)
+        self.record_undo()
         self.featuresChanged.emit()
         return e
 
@@ -474,6 +549,7 @@ class Document(QObject):
         self.modified = True
         if move:
             self.selected = [f for f in self.selected if f in out]
+        self.record_undo()
         self.featuresChanged.emit()
         self.selectionChanged.emit()
         return out

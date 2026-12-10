@@ -470,3 +470,99 @@ def test_bam_reads_select_snps_and_menu(qtbot, tmp_path):
     assert cols.table.rowCount() == 1 and cols.table.item(0, 0).text() == "1000"
     t.coverage_threshold = 5
     t.area.grab()
+
+
+def test_undo_redo(window):
+    d = window.doc
+    f = d.group.default_entry.get("SPBC1215.01")
+    n0 = len(d.group.features)
+    d.delete_features([f])
+    assert d.group.default_entry.get("SPBC1215.01") is None
+    window.undo()
+    g = d.group.default_entry.get("SPBC1215.01")
+    assert g is not None and len(d.group.features) == n0 and str(g.location) == "join(1501..1760,1844..2456)"
+    window.redo()
+    assert d.group.default_entry.get("SPBC1215.01") is None
+    window.undo()
+    # base insertion is undone too, with the features moved back
+    seq0 = str(d.sequence)
+    d.insert_bases(100, "acgt")
+    assert d.length == len(seq0) + 4 and d.group.default_entry.get("SPBC1215.01").start == 1505
+    window.undo()
+    assert str(d.sequence) == seq0 and d.group.default_entry.get("SPBC1215.01").start == 1501
+    e = window.new_entry()
+    assert len(d.group.entries) == 2
+    window.undo()
+    assert len(d.group.entries) == 1 and len(window._entry_boxes) == 1
+    assert not d.can_undo and d.can_redo and not d.undo()
+
+
+def test_circular_plot(window, tmp_path, data):
+    from artemis_genome.gui.circular import TrackManager
+
+    cw = window.circular_plot()
+    cw.resize(700, 760)
+    cw.canvas.grab()
+    c = cw.canvas
+    f = next(f for _, f in c._hits if f.key == "CDS")
+    path = next(p for p, g in c._hits if g is f)
+    from PySide6.QtCore import QPoint, Qt
+
+    pt = path.pointAtPercent(0.25)
+    assert c.feature_at(pt) is not None
+    assert cw.save_image(str(tmp_path / "c.png")) and (tmp_path / "c.png").stat().st_size > 1000
+    assert cw.save_image(str(tmp_path / "c.svg")) and "<svg" in (tmp_path / "c.svg").read_text()
+    tm = cw.track_manager()
+    assert tm.table.rowCount() == len(c.tracks)
+    tm.table.cellWidget(0, 0).setChecked(False)
+    tm.apply()
+    assert not c.tracks[0].show
+    cw.set_circular(False)
+    c.grab()
+    entries = cw.read_entry_track(str(data / "c1215.embl"))
+    assert entries and any(t.entry is entries[0] for t in c.tracks)
+    c.grab()
+
+
+def test_act_with_original_sample_files(qtbot, data, tmp_path):
+    from PySide6.QtCore import QPointF
+    from artemis_genome.comparison import parse
+    from artemis_genome.gui.act import build_act
+
+    w = build_act([str(data / "af063097.embl"), str(data / "af063097_v_b132222.crunch"), str(data / "b132222.embl")])
+    qtbot.addWidget(w)
+    w.show()
+    v = w.views[0]
+    assert len(v.matches) == 199 and not v.swapped
+    w.grab()
+    poly, m = max(v._polys, key=lambda pm: pm[1].score)
+    v.select_matches([m])
+    top, bottom = w.docs
+    assert top.selected_range == (m.lo1, m.hi1) and bottom.selected_range == (m.lo2, m.hi2)
+    assert "identity" in w.panels[0].info.text()
+    v.align(m)
+    v.set_score_cutoffs(1000)
+    assert all(x.score >= 1000 for x in v.visible_matches()) and v.slider.value() == 1000
+    dlg = v.view_selected()
+    assert dlg.table.rowCount() == 1
+    out = v.save_dialog(str(tmp_path / "out.crunch"))
+    assert len(parse(out)) == 199
+    # Lock Sequences: scrolling the top moves the bottom by the same amount
+    v.set_score_cutoffs(0)
+    for p in w.panels:
+        p.canvas.set_view(1, 5)
+    v._last = {id(p): (p.canvas.start, p.canvas.bpp) for p in w.panels}
+    v.locked = True
+    b0 = w.panels[1].canvas.start
+    w.panels[0].canvas.set_view(w.panels[0].canvas.start + 500)
+    assert abs(w.panels[1].canvas.start - (b0 + 500)) < 2
+    # a swapped comparison file is turned round
+    swapped = tmp_path / "swapped.crunch"
+    swapped.write_text("\n".join(f"{x.score} {x.pid} {x.start2} {x.end2} B132222 {x.start1} {x.end1} AF063097" for x in parse(data / "af063097_v_b132222.crunch")))
+    w2 = build_act([str(data / "af063097.embl"), str(swapped), str(data / "b132222.embl")])
+    qtbot.addWidget(w2)
+    assert w2.views[0].swapped
+    art = w.panels[0].open_in_artemis()
+    qtbot.addWidget(art)
+    art.confirm_close = False
+    assert art.doc.length == 33593

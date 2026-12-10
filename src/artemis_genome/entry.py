@@ -108,7 +108,11 @@ class Entry:
         if self.sequence is None:
             raise ValueError("entry has no sequence")
         self.sequence.insert(position, bases)
-        n = len("".join(bases.split()))
+        self.shift_for_insert(position, len("".join(bases.split())))
+
+    def shift_for_insert(self, position: int, n: int) -> None:
+        """Move features after ``n`` bases were inserted before ``position``
+        (for feature-only entries that share another entry's sequence)."""
         for f in self.features:
             segs = []
             for s in f.location.segments:

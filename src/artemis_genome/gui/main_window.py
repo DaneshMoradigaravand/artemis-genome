@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
         self._act(m, "&Open…", self.open_dialog, QKeySequence.Open)
         self._act(m, "&Read an entry (add features)…", self.read_entry_dialog, "Ctrl+R")
         self._act(m, "Add &BAM / VCF track…", self.add_track_dialog, "Ctrl+T")
+        self._act(m, "Open AC&T comparison…", self.open_act)
         self._act(m, "Read BLAST tabular results…", self.read_blast_dialog)
         m.addSeparator()
         self._act(m, "&Save default entry", self.save, QKeySequence.Save)
@@ -123,6 +124,10 @@ class MainWindow(QMainWindow):
         self._act(m, "&Quit", self.close, QKeySequence.Quit)
 
         m = mb.addMenu("&Edit")
+        self.a_undo = self._act(m, "&Undo", self.undo, QKeySequence.Undo)
+        self.a_redo = self._act(m, "&Redo", self.redo, QKeySequence.Redo)
+        m.aboutToShow.connect(self._sync_undo)
+        m.addSeparator()
         self._act(m, "&Copy bases of selection", lambda: self.copy_selection("bases"), QKeySequence.Copy)
         self._act(m, "Copy &amino acids of selection", lambda: self.copy_selection("aa"), "Ctrl+Shift+C")
         m.addSeparator()
@@ -147,6 +152,7 @@ class MainWindow(QMainWindow):
         self._act(m, "&Amino acids of selection…", lambda: self.view_selection("aa"), "Ctrl+Shift+A")
         self._act(m, "&Selection (EMBL format)…", self.view_selection_embl, "Ctrl+Shift+E")
         self._act(m, "&Feature plots…", self.feature_plots)
+        self._act(m, "&Circular plot (DNAPlotter)…", self.circular_plot)
         m.addSeparator()
         self._act(m, "Zoom to selection", self.zoom_to_selection)
         self._act(m, "Zoom overview to whole sequence", lambda: self.doc and self.overview.canvas.show_all())
@@ -349,6 +355,7 @@ class MainWindow(QMainWindow):
         for f in hits_to_features(hits, side=side, program="blast"):
             entry.add(f)
         self.doc.group.add(entry)
+        self.doc.record_undo()
         self.doc.featuresChanged.emit()
         self.statusBar().showMessage(f"Read {len(entry.features):,} BLAST hits as features (genome taken as the {side})")
 
@@ -404,6 +411,7 @@ class MainWindow(QMainWindow):
         except (OSError, ParseError, ValueError) as e:
             QMessageBox.critical(self, "Could not read entry", str(e))
             return
+        self.doc.record_undo()
         self.doc.featuresChanged.emit()
 
     def save(self):
@@ -527,8 +535,41 @@ class MainWindow(QMainWindow):
         for i, orf in enumerate(d.sequence.orfs(dlg.min_len.value(), d.translation_table), 1):
             entry.add(Feature("CDS", Location.simple(orf.start, orf.end, orf.strand), [("note", f"ORF {orf.frame}"), ("label", f"ORF{i}"), ("colour", "7")]))
         d.group.add(entry)
+        d.record_undo()
         d.featuresChanged.emit()
         self.statusBar().showMessage(f"Marked {len(entry.features):,} open reading frames in a new entry 'ORFs'")
+
+    # ---- undo -------------------------------------------------------------------
+    def _close_editors(self):
+        for ed in list(self._editors):
+            ed.close()
+
+    def undo(self):
+        self._close_editors()
+        if self.doc and not self.doc.undo():
+            self.statusBar().showMessage("Nothing to undo", 4000)
+        self._sync_entry_bar_full()
+
+    def redo(self):
+        self._close_editors()
+        if self.doc and not self.doc.redo():
+            self.statusBar().showMessage("Nothing to redo", 4000)
+        self._sync_entry_bar_full()
+
+    def _sync_undo(self):
+        self.a_undo.setEnabled(bool(self.doc and self.doc.can_undo))
+        self.a_redo.setEnabled(bool(self.doc and self.doc.can_redo))
+
+    def _sync_entry_bar_full(self):
+        """Rebuild the entry bar (undo can add or remove entries)."""
+        if self.doc is None:
+            return
+        for key, cb in list(self._entry_boxes.items()):
+            if not any(id(e) == key for e in self.doc.group.entries):
+                cb.setParent(None)
+                del self._entry_boxes[key]
+        self._sync_entry_bar()
+        self._update_title()
 
     # ---- entries ------------------------------------------------------------
     def _entry_name(self, e: Entry) -> str:
@@ -634,6 +675,20 @@ class MainWindow(QMainWindow):
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.show()
         return dlg
+
+    def open_act(self):
+        from .act import open_act_dialog
+
+        return open_act_dialog(self)
+
+    def circular_plot(self):
+        from .circular import CircularPlotWindow
+
+        if self.doc is None:
+            return None
+        w = CircularPlotWindow(self.doc, self)
+        w.show()
+        return w
 
     def zoom_to_selection(self):
         if self.doc and self.doc.selection_bounds():
@@ -754,7 +809,9 @@ class ArtemisApplication(QApplication):
             new.show()
 
 
-def run(paths: list[str] | None = None) -> int:
+def run(paths: list[str] | None = None, mode: str = "artemis") -> int:
+    """Start the app. ``mode`` 'act' opens ACT with ``seq comp seq ...``;
+    'dnaplotter' opens the circular plot of the first file."""
     app = QApplication.instance()
     if app is None:
         app = ArtemisApplication(sys.argv[:1])
@@ -763,6 +820,14 @@ def run(paths: list[str] | None = None) -> int:
     app.setOrganizationName("artemis-genome")
     app.setApplicationVersion(__version__)
     app.setWindowIcon(app_icon())
+    if mode == "act":
+        from .act import build_act, open_act_dialog
+
+        aw = build_act(paths) if paths else open_act_dialog(None)
+        if aw is None:
+            return 0
+        aw.show()
+        return app.exec()
     w = MainWindow()
     if isinstance(app, ArtemisApplication):
         app.windows.append(w)
@@ -771,6 +836,12 @@ def run(paths: list[str] | None = None) -> int:
         app.pending.clear()
     if paths:
         w.open_path(paths[0], *paths[1:])
+    if mode == "dnaplotter" and w.doc is not None:
+        cw = w.circular_plot()
+        cw.setParent(None)
+        cw.show()
+        w._plot_window = cw
+        return app.exec()
     w.show()
     if os.environ.get("ARTEMIS_SMOKE_TEST"):  # used by CI to check frozen builds start
         from PySide6.QtCore import QTimer
