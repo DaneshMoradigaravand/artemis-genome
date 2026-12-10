@@ -141,14 +141,30 @@ The window follows the classic Artemis layout:
 * **Edit**: delete or reverse-complement features, insert bases (features
   downstream shift, as in Artemis).
 * **Read and variant tracks** (File ▸ Add BAM / VCF track, or list `.bam` /
-  `.vcf.gz` files after the sequence on the command line): a coverage plot
-  plus stacked reads (forward blue, reverse red, MAPQ 0 grey; mismatches
-  against the reference coloured by base; insertions purple; spliced/deleted
-  gaps as lines), and VCF variants coloured by base or type with one row
-  per sample (het light, hom-alt dark). Tracks follow the base view; hover
-  for read or variant details, double-click to select. Both readers are pure
-  Python (BAM needs its `.bai` index for fast access; CRAM and BCF are not
-  supported yet). ([screenshot](docs/tracks.png))
+  `.vcf.gz` files after the sequence on the command line), modelled on
+  Artemis's BamView:
+  * A coverage plot plus reads (forward blue, reverse purple, MAPQ 0 grey).
+    Zoomed to base level, the reads are drawn as letters. Bases that differ
+    from the reference are SNP marks (red, or red on yellow at base level).
+    Insertions are purple ticks and deletions are lines.
+  * Columns where at least 20% of reads differ from the reference are shaded
+    red, so true SNPs stand out from scattered sequencing errors. Hover a
+    read base to see its quality.
+  * Click a read to select it (Shift-click adds more). Its bases become the
+    selection, and the selection line shows its name, position, strand,
+    MAPQ, CIGAR, flag, read group and mate. Its mate is outlined too.
+  * Right-click for the BamView menu:
+    * Views: Stack, Strand Stack, Paired Stack or Coverage.
+    * Colour By: strand, mapping quality, read group, pair orientation or none.
+    * Show: Orientation, SNP marks, Mark Insertions and SNP columns.
+    * Analyse: List SNP columns, with depth and % of reads differing.
+    * Read Groups…, Filter Reads… (MAPQ, duplicates, secondary, QC fail,
+      proper pairs), Read Coverage Threshold… and List Reads…
+  * VCF variants are coloured by base or type, with one row per sample (het
+    light, hom-alt dark).
+  * Both readers are pure Python. A BAM needs its `.bai` index for fast
+    access, and CRAM and BCF are not supported yet.
+    ([screenshot](docs/tracks.png))
 * **BLAST** (Run ▸ BLAST, Ctrl+B): blastn/blastx/tblastx/blastp on selected
   features or bases against a local database or NCBI's servers
   (`-remote`), or search this genome with a pasted query (blastn, tblastn,

@@ -272,6 +272,8 @@ class MainWindow(QMainWindow):
             ctx = d.codon_context(a, b, d.selected_strand)
             if ctx:
                 msg += "  " + "; ".join(ctx)
+        if getattr(d, "selection_note", ""):
+            msg = f"{d.selection_note}   |   {msg}"
         self.statusBar().showMessage(msg)
 
     def _goto(self, start, end):

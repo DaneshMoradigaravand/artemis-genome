@@ -115,6 +115,84 @@ class Alignment:
     mate_ref_id: int
     mate_start: int  # 1-based, 0 if none
     tlen: int
+    qual: bytes = b""  # Phred base qualities (empty if absent)
+    aux: bytes = b""  # raw optional fields; see tags()
+
+    def tags(self) -> dict[str, object]:
+        """Optional fields (RG, NM, MD, ...) decoded from the BAM record."""
+        return _parse_aux(self.aux)
+
+    def tag(self, name: str, default=None):
+        return self.tags().get(name, default)
+
+    @property
+    def read_group(self) -> str | None:
+        v = self.tag("RG")
+        return v if isinstance(v, str) else None
+
+    @property
+    def is_proper_pair(self) -> bool:
+        return bool(self.flag & 0x2)
+
+    @property
+    def is_qc_fail(self) -> bool:
+        return bool(self.flag & 0x200)
+
+    @property
+    def is_supplementary(self) -> bool:
+        return bool(self.flag & 0x800)
+
+    @property
+    def is_first(self) -> bool:
+        return bool(self.flag & 0x40)
+
+    @property
+    def mate_is_reverse(self) -> bool:
+        return bool(self.flag & 0x20)
+
+    def base_quality(self, ref_pos: int) -> int | None:
+        """Phred quality of the read base aligned to ``ref_pos`` (None if not aligned)."""
+        rpos, qpos = self.start, 0
+        for op, n in self.cigar:
+            if op in "M=X":
+                if rpos <= ref_pos < rpos + n:
+                    i = qpos + ref_pos - rpos
+                    return self.qual[i] if i < len(self.qual) else None
+                rpos += n
+                qpos += n
+            elif op in "IS":
+                qpos += n
+            elif op in "DN":
+                rpos += n
+        return None
+
+    def insertions(self) -> list[tuple[int, str]]:
+        """``(reference position after which bases are inserted, inserted bases)``."""
+        out = []
+        rpos, qpos = self.start, 0
+        for op, n in self.cigar:
+            if op == "I":
+                out.append((rpos - 1, self.seq[qpos : qpos + n]))
+                qpos += n
+            elif op in "M=X":
+                rpos += n
+                qpos += n
+            elif op == "S":
+                qpos += n
+            elif op in "DN":
+                rpos += n
+        return out
+
+    def deletions(self) -> list[tuple[int, int]]:
+        """Deleted reference ranges (1-based inclusive)."""
+        out = []
+        rpos = self.start
+        for op, n in self.cigar:
+            if op == "D":
+                out.append((rpos, rpos + n - 1))
+            if op in _REF_OPS:
+                rpos += n
+        return out
 
     @property
     def end(self) -> int:
@@ -171,6 +249,94 @@ class Alignment:
                 qpos += n
             elif op in "DN":
                 rpos += n
+
+
+_AUX_FIXED = {"A": ("<c", 1), "c": ("<b", 1), "C": ("<B", 1), "s": ("<h", 2), "S": ("<H", 2),
+              "i": ("<i", 4), "I": ("<I", 4), "f": ("<f", 4)}
+
+
+def _parse_aux(b: bytes) -> dict[str, object]:
+    out: dict[str, object] = {}
+    o, n = 0, len(b)
+    while o + 3 <= n:
+        tag = b[o : o + 2].decode("ascii", "replace")
+        t = chr(b[o + 2])
+        o += 3
+        if t in _AUX_FIXED:
+            fmt, size = _AUX_FIXED[t]
+            (v,) = struct.unpack_from(fmt, b, o)
+            out[tag] = v.decode() if t == "A" else v
+            o += size
+        elif t in "ZH":
+            end = b.index(b"\0", o)
+            out[tag] = b[o:end].decode("utf-8", "replace")
+            o = end + 1
+        elif t == "B":
+            sub = chr(b[o])
+            (count,) = struct.unpack_from("<i", b, o + 1)
+            fmt, size = _AUX_FIXED[sub]
+            out[tag] = list(struct.unpack_from("<" + fmt[1] * count, b, o + 5))
+            o += 5 + size * count
+        else:  # unknown type: stop rather than misread
+            break
+    return out
+
+
+def pileup(reads, reference: str | None, start: int, end: int, min_base_quality: int = 0) -> dict[int, dict[str, int]]:
+    """Base counts per reference position in ``start..end`` from ``reads``
+    (``-`` counts deletions). ``reference`` is the genome as a string
+    (any case) used only to skip positions outside it."""
+    counts: dict[int, dict[str, int]] = {}
+    for r in reads:
+        if r.end < start or r.start > end:
+            continue
+        q = r.qual
+        rpos, qpos = r.start, 0
+        for op, n in r.cigar:
+            if op in "M=X":
+                for i in range(n):
+                    pos = rpos + i
+                    if start <= pos <= end and qpos + i < len(r.seq):
+                        if min_base_quality and q and q[qpos + i] < min_base_quality:
+                            continue
+                        b = r.seq[qpos + i]
+                        if b == "=" and reference is not None:
+                            b = reference[pos - 1].upper()
+                        d = counts.setdefault(pos, {})
+                        d[b] = d.get(b, 0) + 1
+                rpos += n
+                qpos += n
+            elif op in "IS":
+                qpos += n
+            elif op == "D":
+                for pos in range(max(rpos, start), min(rpos + n - 1, end) + 1):
+                    d = counts.setdefault(pos, {})
+                    d["-"] = d.get("-", 0) + 1
+                rpos += n
+            elif op == "N":
+                rpos += n
+    return counts
+
+
+def variant_columns(counts: dict[int, dict[str, int]], reference: str, min_fraction: float = 0.2,
+                    min_depth: int = 3) -> list[tuple[int, str, str, int, float]]:
+    """Positions where at least ``min_fraction`` of reads differ from the
+    reference: ``(position, ref base, main alternative, depth, fraction)``."""
+    out = []
+    for pos in sorted(counts):
+        d = counts[pos]
+        depth = sum(d.values())
+        if depth < min_depth or pos > len(reference):
+            continue
+        ref = reference[pos - 1].upper()
+        alts = {b: c for b, c in d.items() if b != ref and b != "N"}
+        if not alts:
+            continue
+        alt, n_alt = max(alts.items(), key=lambda kv: kv[1])
+        frac = sum(alts.values()) / depth
+        if frac >= min_fraction:
+            out.append((pos, ref, alt, depth, frac))
+    return out
 
 
 def reg2bins(beg: int, end: int) -> list[int]:
@@ -247,7 +413,12 @@ class BamFile:
         cigar = [(_CIGAR[c & 0xF], c >> 4) for c in cig]
         packed = b[o : o + (l_seq + 1) // 2]
         seq = "".join(_SEQ[x >> 4] + _SEQ[x & 0xF] for x in packed)[:l_seq]
-        return Alignment(name, flag, ref_id, pos + 1, mapq, cigar, seq, mref, mpos + 1 if mpos >= 0 else 0, tlen)
+        o += (l_seq + 1) // 2
+        qual = b[o : o + l_seq]
+        if qual[:1] == b"\xff":
+            qual = b""
+        o += l_seq
+        return Alignment(name, flag, ref_id, pos + 1, mapq, cigar, seq, mref, mpos + 1 if mpos >= 0 else 0, tlen, qual, b[o:])
 
     def __iter__(self) -> Iterator[Alignment]:
         self._bgzf.seek(self._first_record)

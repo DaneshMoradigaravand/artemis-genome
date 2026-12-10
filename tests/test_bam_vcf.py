@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from artemis_genome.bam import BamFile, reg2bins
@@ -67,3 +69,25 @@ def test_vcf_plain_text(tmp_path):
     v = VcfFile(p)
     x = v.fetch("c1")[0]
     assert x.qual is None and not x.is_pass and x.genotype_class(0) == "het" and x.genotype_class(1) == "missing"
+
+
+def test_tags_pileup_and_snp_columns(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from bamwriter import snp_dataset
+    from artemis_genome.bam import BamFile, pileup, variant_columns
+
+    path = tmp_path / "snp.bam"
+    genome, alt = snp_dataset(path)
+    bam = BamFile(path)
+    assert bam.read_groups == ["lib1", "lib2"]
+    reads = list(bam.fetch("chr", 1, 2000))
+    ins = next(r for r in reads if r.name == "ins")
+    assert ins.read_group == "lib1" and ins.tag("NM") == 0 and ins.insertions() == [(319, "TT")]
+    dl = next(r for r in reads if r.name == "del")
+    assert dl.deletions() == [(420, 422)] and dl.base_quality(400) == 30
+    counts = pileup(reads, genome, 990, 1010)
+    cols = variant_columns(counts, genome, 0.2)
+    assert [(p, a) for p, _, a, _, _ in cols] == [(1000, alt)]
+    assert 0.7 < cols[0][4] < 0.9
+    assert pileup([dl], genome, 420, 422) == {420: {"-": 1}, 421: {"-": 1}, 422: {"-": 1}}

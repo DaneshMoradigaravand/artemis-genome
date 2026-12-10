@@ -387,3 +387,86 @@ def test_blast_alignment_text():
     text = alignment_text(h)
     assert "M+IL " in text and "Positives = 4/5" in text and "Gaps = 1/5" in text
     assert "QUERY=MKILV" in ncbi_blast_url("blastp", "MKILV")
+
+
+def test_bam_reads_select_snps_and_menu(qtbot, tmp_path):
+    import sys
+    from pathlib import Path
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtWidgets import QMenu
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from bamwriter import snp_dataset
+
+    genome, alt = snp_dataset(tmp_path / "snp.bam")
+    (tmp_path / "chr.fasta").write_text(">chr\n" + genome + "\n")
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    w.open_path(str(tmp_path / "chr.fasta"))
+    w.resize(1200, 900)
+    w.show()
+    assert w.add_track(str(tmp_path / "snp.bam"))
+    t = w.tracks.tracks[0]
+    t.setMinimumHeight(500)
+    c, d = w.detail.canvas, w.doc
+    c.set_view(980, 1 / 10)  # base level: reads drawn as letters
+    t.area.resize(c.width(), 500)
+    t.area.grab()
+    assert t.variant_columns(980, 1100)[0][:3] == (1000, genome[999], alt)
+    # click a read: it is selected and described on the selection line
+    y, rh, r = t._layout[0]
+    x = c.x_of(max(r.start, 981)) + 3
+    qtbot.mouseClick(t.area, Qt.LeftButton, pos=QPoint(int(x), int(y + rh / 2)))
+    assert t.selected_reads == [r]
+    assert d.selected_range == (r.start, r.end)
+    info = w.selection_info.text()
+    assert f"Read {r.name}" in info and "MAPQ" in info and "CIGAR 50M" in info and "strand" in info
+    # shift-click adds a second read
+    y2, rh2, r2 = t._layout[1]
+    qtbot.mouseClick(t.area, Qt.LeftButton, Qt.ShiftModifier, pos=QPoint(int(c.x_of(max(r2.start, 981)) + 3), int(y2 + rh2 / 2)))
+    assert len(t.selected_reads) == 2 and "2 reads selected" in w.selection_info.text()
+    # the Artemis right-click menu
+    m = QMenu()
+    t.context_menu(m, x, y)
+    labels = [a.text() for a in m.actions()]
+    for item in ("Views", "Colour By", "Show", "Analyse", "Read Groups…", "Filter Reads…", "Read Coverage Threshold…", "List Reads…"):
+        assert item in labels
+    show = next(a.menu() for a in m.actions() if a.text() == "Show")
+    snp = next(a for a in show.actions() if a.text() == "SNP marks")
+    snp.trigger()
+    assert not t.show_snps
+    for view in t.VIEWS:
+        t.set_view(view)
+        for cb in t.COLOUR_BY:
+            t.colour_by = cb
+            t.area.grab()
+    t.set_view("stack")
+    c.set_view(1, 2)
+    t.show_orientation = True
+    t.area.grab()
+    # filters and read groups
+    n_all = len(t._reads)
+    dlg = t.filter_dialog()
+    dlg.mapq.setValue(30)
+    dlg.ok()
+    t.area.grab()
+    assert all(r.mapq >= 30 for r in t._reads) and len(t._reads) < n_all
+    t.min_mapq = 0
+    rg = t.read_groups_dialog()
+    assert rg.list.count() == 2
+    t.hidden_read_groups = {"lib2"}
+    t.options_changed()
+    t.area.grab()
+    assert all(r.read_group == "lib1" for r in t._reads)
+    t.hidden_read_groups = set()
+    t.options_changed()
+    t.area.grab()
+    lst = t.list_reads()
+    assert lst.table.rowCount() > 10
+    lst.table.cellClicked.emit(3, 0)
+    assert len(t.selected_reads) == 1
+    cols = t.list_variant_columns()
+    assert cols.table.rowCount() == 1 and cols.table.item(0, 0).text() == "1000"
+    t.coverage_threshold = 5
+    t.area.grab()

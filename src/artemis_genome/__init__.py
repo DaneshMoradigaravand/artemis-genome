@@ -17,7 +17,7 @@ from .io import load, load_group, read, write
 from .location import Location, LocationError, Segment
 from .sequence import FRAMES, ORF, Frame, Sequence, reverse_complement, translate
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "Entry", "EntryGroup", "Feature", "Qualifiers", "Location", "LocationError", "Segment",

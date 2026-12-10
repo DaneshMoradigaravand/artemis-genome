@@ -97,6 +97,7 @@ class Document(QObject):
 
     # ---- selection --------------------------------------------------------
     def select(self, features: list[Feature], *, goto: bool = False, segments: dict[int, set[int]] | None = None) -> None:
+        self.selection_note = ""
         self.selected = list(features)
         self.selected_segments = dict(segments or {})
         self.selected_range = None
@@ -127,6 +128,7 @@ class Document(QObject):
         self.selectionChanged.emit()
 
     def select_range(self, start: int, end: int, strand: int = 1) -> None:
+        self.selection_note = ""
         a, b = sorted((max(1, start), min(self.length, end)))
         self.selected = []
         self.selected_segments = {}
@@ -135,6 +137,7 @@ class Document(QObject):
         self.selectionChanged.emit()
 
     def clear_selection(self) -> None:
+        self.selection_note = ""
         self.selected = []
         self.selected_segments = {}
         self.selected_range = None
@@ -232,8 +235,18 @@ class Document(QObject):
             out.append(f"{text} of {len(prot)} in {f.key} {f.label}")
         return out
 
+    def set_selection_note(self, note: str) -> None:
+        """Extra text for the selection line, e.g. the read picked in a BAM track."""
+        self.selection_note = note
+        self.selectionChanged.emit()
+
     def selection_text(self) -> str:
         """The line Artemis shows above its displays describing the selection."""
+        text = self._selection_text()
+        note = getattr(self, "selection_note", "")
+        return f"{note}   |   {text}" if note else text
+
+    def _selection_text(self) -> str:
         n = self.length
         if self.selected_range:
             a, b = self.selected_range
